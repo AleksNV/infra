@@ -76,7 +76,7 @@
     shell: /bin/bash
     groups: [docker]
     append: true
-    password_lock: true
+    password_lock: "{{ true if common_deploy_password_lock else omit }}"
 
 - name: Ключи CI пользователя деплоя — {{ deploy_user }}
   ansible.posix.authorized_key:

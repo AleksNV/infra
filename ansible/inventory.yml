@@ -8,6 +8,10 @@ all:
         ru-1:
           ansible_host: 89.108.81.66        # Рег.ру
           ansible_user: root                # TODO: пользователь с sudo вместо root
+          # Только этот ключ: иначе ssh перебирает все ключи из ~/.ssh, каждый
+          # отказ fail2ban считает неудачным входом и банит IP.
+          ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+          ansible_ssh_common_args: -o IdentitiesOnly=yes
 
     # Зарубежный узел DigitalOcean: общие сервисы ai-service и notify-service.
     # ansible_host — reserved_ip из `tofu -chdir=../tofu/edge output -raw reserved_ip`.
