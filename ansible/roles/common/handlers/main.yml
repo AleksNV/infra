@@ -1,4 +1,9 @@
 ---
+- name: Перезапустить journald
+  ansible.builtin.systemd_service:
+    name: systemd-journald
+    state: restarted
+
 - name: Перезапустить ssh
   ansible.builtin.systemd_service:
     name: ssh

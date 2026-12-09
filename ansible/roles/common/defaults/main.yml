@@ -10,5 +10,8 @@ common_ssh_manage: true
 common_ssh_permit_root_login: "no"
 common_swap_mb: 0
 common_fail2ban: true
+# Предел журнала systemd на диске (journald). Без него журнал растёт до 10%
+# диска и больше; на ru-1 он дорос до 1.8 ГБ.
+common_journal_max_use: 300M
 # Заблокировать пароль пользователя деплоя (вход только по ключу).
 common_deploy_password_lock: true

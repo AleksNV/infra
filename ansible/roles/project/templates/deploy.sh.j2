@@ -43,6 +43,8 @@ declare -A TIMEOUT=(
   [{{ svc.service }}]={{ svc.timeout | default(60) | int }}
 {% endfor %}
 )
+# Сколько образов каждого репозитория проекта держать на сервере (для отката).
+KEEP={{ project_cfg.keep_images | default(3) | int }}
 # Всегда запущены, образ не из CI.
 BASE=({{ project_cfg.base_services | default([]) | map(attribute='service') | map('quote') | join(' ') }})
 {% raw %}
@@ -92,6 +94,28 @@ check() {
     sleep 2
   done
   return 1
+}
+
+# Вернуть в .images.env прежние образы всех сервисов, которые меняли.
+restore_images() {
+  local svc
+  for svc in "${!VAR_OF[@]}"; do set_image "${VAR_OF[$svc]}" "${PREV[$svc]}"; done
+}
+
+# Старые образы проекта: по каждому репозиторию оставляем KEEP самых новых,
+# остальные удаляем, если ни один контейнер (в том числе остановленный) их
+# не использует. Без этого каждый деплой оставляет на диске ещё один образ.
+cleanup_images() {
+  local used img
+  docker image prune -f >/dev/null || true
+  used="$(docker ps -a --format '{{.Image}}' | sort -u)"
+  docker images --format '{{.Repository}} {{.Tag}} {{.CreatedAt}}' \
+    | awk -v r="$REGISTRY/" 'index($1, r) == 1 && $2 != "<none>"' \
+    | sort -k1,1 -k3,4r \
+    | awk -v k="$KEEP" '{ if (++n[$1] > k) print $1 ":" $2 }' \
+    | while read -r img; do
+        grep -qxF "$img" <<< "$used" || docker rmi "$img" >/dev/null 2>&1 || true
+      done
 }
 
 mode=up
@@ -151,7 +175,12 @@ if [[ "$mode" == recreate ]]; then
   [[ ${#targets[@]} -gt 0 ]] || exit 0
   compose up -d --no-deps --force-recreate "${targets[@]}"
 elif (( pull )); then
-  compose pull "${targets[@]}"
+  # Образ не скачался (нет доступа, кончилось место) — запущенное не трогаем.
+  if ! compose pull "${targets[@]}"; then
+    restore_images
+    echo "образ не скачан, сервисы не перезапускались" >&2
+    exit 1
+  fi
   compose up -d --no-deps --force-recreate "${targets[@]}"
 else
   # Без аргументов: базовые сервисы + всё, у чего есть образ. Одноразовые
@@ -187,5 +216,5 @@ for svc in "${targets[@]}"; do
   exit 1
 done
 
-if (( pull )); then docker image prune -f >/dev/null; fi
+if (( pull )); then cleanup_images; fi
 {% endraw %}

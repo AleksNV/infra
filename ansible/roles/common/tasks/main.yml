@@ -23,6 +23,21 @@
       APT::Periodic::Unattended-Upgrade "1";
     mode: "0644"
 
+- name: Папка настроек journald
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Предел размера журнала systemd
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/10-size.conf
+    content: |
+      [Journal]
+      SystemMaxUse={{ common_journal_max_use }}
+    mode: "0644"
+  notify: Перезапустить journald
+
 - name: Служба fail2ban включена
   ansible.builtin.systemd_service:
     name: fail2ban
