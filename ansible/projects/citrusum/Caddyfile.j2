@@ -1,0 +1,144 @@
+# {{ ansible_managed }}
+# Внутренний Caddy Citrusum. Принимает http от общего фронта (TLS там),
+# раскладывает запросы по бэкенду, CMS и статике.
+{
+    # Сертификатами занимается фронт.
+    auto_https off
+    servers {
+        # Фронт и проект — в частных сетях docker. Без этого Caddy заменил бы
+        # X-Forwarded-For адресом фронта, и бэкенд видел бы не тот IP
+        # (проверка IP вебхуков Тинькофф, журналы).
+        trusted_proxies static private_ranges
+        client_ip_headers X-Forwarded-For
+    }
+}
+
+(security_headers) {
+    header {
+        Strict-Transport-Security "max-age=15768000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}
+
+# --- Сайт (Next.js static export) -------------------------------------------
+http://{{ project_cfg.site_domain }} {
+    encode zstd gzip
+
+    log {
+        output stdout
+        format console
+    }
+
+    # Хешированные ассеты Next.js: имена меняются с каждой сборкой.
+    @nextStatic path /_next/static/*
+    header @nextStatic Cache-Control "public, max-age=31536000, immutable"
+
+    # Картинки и иконки со стабильными именами: 30 дней + фоновая ревалидация.
+    @assets path *.webp *.avif *.png *.jpg *.jpeg *.svg *.ico *.woff2 *.woff
+    header @assets Cache-Control "public, max-age=2592000, stale-while-revalidate=86400"
+
+    # Остальное (HTML, sitemap, robots): короткий кэш, чтобы деплой был виден сразу.
+    @pages not path /_next/* *.webp *.avif *.png *.jpg *.jpeg *.svg *.ico *.woff2 *.woff
+    header @pages Cache-Control "public, max-age=300, must-revalidate"
+
+    handle {
+        root * /srv/site
+        # Без /404.html в конце: иначе несуществующий URL отдаётся с кодом 200
+        # (мягкий 404), и Яндекс склеивает мусорные адреса с главной.
+        try_files {path} {path}/index.html {path}.html
+        file_server
+    }
+
+    # Несуществующие страницы: 404.html, но с настоящим кодом 404.
+    handle_errors 404 {
+        root * /srv/site
+        rewrite * /404.html
+        file_server {
+            status 404
+        }
+    }
+
+    import security_headers
+}
+
+# --- Админка (SPA) + API ------------------------------------------------------
+http://{{ project_cfg.admin_domain }} {
+    encode zstd gzip
+
+    log {
+        output stdout
+        format console
+    }
+
+    # Auth общий с кабинетом: /public/v1/auth/* и /api/v1/auth/*.
+    handle /api/* {
+        reverse_proxy backend:8081
+    }
+
+    handle /public/* {
+        reverse_proxy backend:8081
+    }
+
+    handle /admin/* {
+        reverse_proxy backend:8081
+    }
+
+    handle {
+        root * /srv/admin
+        try_files {path} /index.html
+        file_server
+    }
+
+    import security_headers
+    header X-Robots-Tag "noindex, nofollow"
+}
+
+# --- CMS блога (Strapi) ---------------------------------------------------------
+# Админка Strapi и REST API, из которого сайт забирает статьи при сборке.
+# Домен закрыт от индексации, чтобы у статей не появилось дублей.
+http://{{ project_cfg.cms_domain }} {
+    encode zstd gzip
+
+    log {
+        output stdout
+        format console
+    }
+
+    reverse_proxy cms:1337
+
+    import security_headers
+    header X-Robots-Tag "noindex, nofollow"
+}
+
+# --- Кабинет (SPA) + API --------------------------------------------------------
+http://{{ project_cfg.app_domain }} {
+    encode zstd gzip
+
+    log {
+        output stdout
+        format console
+    }
+
+    handle /api/* {
+        reverse_proxy backend:8081
+    }
+
+    handle /public/* {
+        reverse_proxy backend:8081
+    }
+
+    # API админки живёт под /admin. Без этого блока запросы к /admin/*
+    # проваливаются в SPA-фолбэк кабинета и получают index.html вместо JSON.
+    handle /admin/* {
+        reverse_proxy backend:8081
+    }
+
+    handle {
+        root * /srv/cabinet
+        try_files {path} /index.html
+        file_server
+    }
+
+    import security_headers
+}

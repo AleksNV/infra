@@ -1,0 +1,18 @@
+---
+# Конфиги сервисов содержат только ссылки ${VAR}, сами секреты лежат в *.env.
+# Сборка — в filter_plugins/edge.py.
+
+- name: Собрать конфиг и секреты ai-service
+  ansible.builtin.set_fact:
+    edge_ai_config: "{{ edge_ai_clients | edge_ai_config(edge_ai_routes) }}"
+    edge_ai_env: "{{ edge_ai_clients | edge_ai_env(edge_ai_provider_env, edge_log_level) }}"
+  no_log: true
+  when: edge_ai_service_enabled
+
+- name: Собрать конфиг и секреты notify-service
+  ansible.builtin.set_fact:
+    edge_notify_config: >-
+      {{ edge_notify_projects | edge_notify_config(edge_notify_telegram_api_url, edge_notify_defaults) }}
+    edge_notify_env: "{{ edge_notify_projects | edge_notify_env(edge_log_level) }}"
+  no_log: true
+  when: edge_notify_service_enabled

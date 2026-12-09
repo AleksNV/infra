@@ -1,0 +1,44 @@
+---
+edge_dir: "/home/{{ deploy_user }}/edge"
+
+# Постоянный IP узла — на него выписывается сертификат. Обязателен.
+edge_public_ip: ""
+# Выпустить сертификат заново (в том числе на другой IP). Только с
+# -e edge_cert_force=true и когда сертификата нет в vault.
+# После этого новый ai-service.cer нужно положить в server/deploy/certs
+# и пересобрать бэкенд, иначе он перестанет доверять узлу.
+edge_cert_force: false
+# Не больше 825 дней: macOS (и Go на Mac, который проверяет сертификаты через
+# систему) отклоняет TLS-сертификаты длиннее, даже добавленные в доверенные.
+# Перевыпуск раз в ~2 года: -e edge_cert_force=true, затем обновить vault и
+# server/deploy/certs.
+edge_cert_days: 820
+# Сертификат и ключ из vault (PEM). Если заданы, роль ставит их, а не
+# выпускает новые: пересозданный droplet получит тот же сертификат, и
+# бэкендам ничего менять не нужно. Пусто — выпустить на узле.
+edge_tls_cert_pem: ""
+edge_tls_key_pem: ""
+# Куда положить публичную часть сертификата на машине, где запущен Ansible.
+edge_cert_export_path: "{{ playbook_dir }}/../../out/ai-service.cer"
+
+# Пользователь внутри контейнеров (distroless nonroot); ему нужен доступ к ключу.
+edge_container_uid: 65532
+
+edge_ai_service_enabled: true
+edge_ai_port: 443
+edge_notify_service_enabled: true
+edge_notify_port: 8443
+
+edge_ai_clients: []
+edge_ai_routes: []
+edge_ai_provider_env: {}
+
+edge_notify_projects: []
+edge_notify_telegram_api_url: https://api.telegram.org
+edge_notify_defaults:
+  allowed_updates: [message]
+  rate:
+    per_bot: 25
+    per_chat: 1
+
+edge_log_level: info

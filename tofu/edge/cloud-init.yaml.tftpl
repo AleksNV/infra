@@ -1,0 +1,59 @@
+#cloud-config
+# First boot only: users, SSH and Docker so the node works before Ansible.
+# Everything else and all later changes are done by Ansible (infra/ansible).
+# Keep this file ASCII-only: cloud-init on DigitalOcean does not decode
+# user-data as UTF-8, and a non-ASCII byte makes it drop the whole config.
+
+groups:
+  - docker
+
+users:
+  - name: ops
+    gecos: Administrator (Ansible)
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for k in ops_keys ~}
+      - ${k}
+%{ endfor ~}
+  - name: deploy
+    gecos: CI deploy (docker only)
+    shell: /bin/bash
+    groups: [docker]
+    lock_passwd: true
+%{ if length(deploy_keys) > 0 ~}
+    ssh_authorized_keys:
+%{ for k in deploy_keys ~}
+      - ${k}
+%{ endfor ~}
+%{ endif ~}
+
+disable_root: true
+ssh_pwauth: false
+
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - fail2ban
+  - unattended-upgrades
+  - curl
+  - openssl
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-hardening.conf
+    permissions: "0644"
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+
+runcmd:
+%{ if swap_mb > 0 ~}
+  - [sh, -c, "test -f /swapfile || (fallocate -l ${swap_mb}M /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab)"]
+%{ endif ~}
+  - [systemctl, enable, --now, docker]
+  - [systemctl, enable, --now, fail2ban]
+  - [systemctl, restart, ssh]

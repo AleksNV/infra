@@ -1,0 +1,19 @@
+# Скопировать в terraform.tfvars (он в .gitignore) и заполнить.
+
+region = "fra1"
+size   = "s-1vcpu-1gb"
+
+ops_ssh_public_keys = [
+  "ssh-ed25519 AAAA... admin@laptop",
+]
+
+# Ключ, которым GitHub Actions заходит пользователем deploy
+# (приватная часть — в секрете EDGE_SSH_KEY организации).
+deploy_ssh_public_keys = [
+  "ssh-ed25519 AAAA... github-actions-edge",
+]
+
+# IP серверов проектов, которым можно ходить в ai-service и notify-service.
+service_allowed_cidrs = [
+  "203.0.113.10/32", # сервер Seonsai в Рег.ру
+]

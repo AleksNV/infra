@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: deploy_access
+  author: infra
+  description: Ключи CI проектов с доступом только к своему deploy.sh, вход в GHCR
+  license: proprietary
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: [noble, jammy]
+dependencies: []

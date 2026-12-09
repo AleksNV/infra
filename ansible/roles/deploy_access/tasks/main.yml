@@ -1,0 +1,59 @@
+---
+- name: Обёртка для ключей CI (project-deploy)
+  ansible.builtin.template:
+    src: project-deploy.j2
+    dest: /usr/local/bin/project-deploy
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Описания проектов хоста
+  ansible.builtin.set_fact:
+    deploy_access_projects: >-
+      {{ deploy_access_projects | default({}) | combine({
+           item: lookup('ansible.builtin.file', projects_dir ~ '/' ~ item ~ '/project.yml') | from_yaml
+         }) }}
+  loop: "{{ host_projects }}"
+
+- name: Проекты без ключа CI
+  ansible.builtin.debug:
+    msg: >-
+      У проекта {{ item.key }} нет ci_ssh_public_keys: CI не сможет деплоить,
+      пока ключ не добавлен в projects/{{ item.key }}/project.yml.
+  loop: "{{ deploy_access_projects | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: item.value.ci_ssh_public_keys | default([]) | length == 0
+
+# Файл целиком: на сервере остаются только эти ключи. Старые ключи CI (с
+# полным доступом) удаляются — прежние workflow перестанут деплоить в обход
+# infra. Пока проектов на хосте нет, authorized_keys не трогаем.
+- name: Ключи CI пользователя {{ deploy_user }}
+  when: host_projects | length > 0
+  block:
+    - name: Папка .ssh пользователя {{ deploy_user }}
+      ansible.builtin.file:
+        path: "/home/{{ deploy_user }}/.ssh"
+        state: directory
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0700"
+
+    - name: Файл authorized_keys — {{ deploy_user }}
+      ansible.builtin.template:
+        src: authorized_keys.j2
+        dest: "/home/{{ deploy_user }}/.ssh/authorized_keys"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+        backup: true
+
+- name: Вход deploy в ghcr.io
+  ansible.builtin.command:
+    argv: [docker, login, ghcr.io, --username, "{{ deploy_access_ghcr_username }}", --password-stdin]
+    stdin: "{{ deploy_access_ghcr_token }}"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: false
+  no_log: true
+  when: deploy_access_ghcr_username | length > 0 and deploy_access_ghcr_token | length > 0

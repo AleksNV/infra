@@ -1,0 +1,6 @@
+---
+- name: Серверы проектов
+  ansible.builtin.import_playbook: apps.yml
+
+- name: Зарубежный узел
+  ansible.builtin.import_playbook: edge.yml

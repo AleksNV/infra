@@ -1,0 +1,18 @@
+---
+# Секреты Citrusum. Рабочий файл — projects/citrusum/vault.yml, в
+# репозитории только зашифрованный:
+#   cp vault.yml.example vault.yml && ansible-vault encrypt vault.yml
+#
+# Пока файла нет, при первом запуске backend.env и cms.env берутся с
+# сервера из /home/deploy/citrusum (их туда писал CI из секретов ENV_FILE
+# и CMS_ENV_FILE). Перенести их в vault:
+#   ssh root@<сервер> cat /home/deploy/apps/citrusum/backend.env
+# и вставить содержимое ниже.
+files:
+  backend.env: |
+    DOMAIN=app.citrusum.ru
+    SITE_DOMAIN=citrusum.ru
+    ADMIN_DOMAIN=admin.citrusum.ru
+    # ... остальные переменные бэкенда
+  cms.env: |
+    # переменные Strapi

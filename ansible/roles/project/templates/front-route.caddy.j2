@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# Проект {{ project_name }}: домены → его внутренний Caddy ({{ project_dir }}).
+{{ project_cfg.domains | join(', ') }} {
+    reverse_proxy {{ project_name }}-web:{{ project_cfg.web.port | default(80) }}
+}

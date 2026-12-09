@@ -1,0 +1,11 @@
+---
+# Секреты серверов проектов. Рабочий файл — group_vars/apps/vault.yml,
+# в репозитории только зашифрованный:
+#   cp group_vars/apps/vault.yml.example group_vars/apps/vault.yml
+#   ansible-vault encrypt group_vars/apps/vault.yml
+
+# Необязательно. Постоянный вход deploy в ghcr.io: PAT (classic) с
+# read:packages от аккаунта с доступом к пакетам всех организаций проектов.
+# Без него образы качаются временным токеном CI при каждом деплое.
+vault_ghcr_username: ""
+vault_ghcr_token: ""

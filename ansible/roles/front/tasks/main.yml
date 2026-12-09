@@ -1,0 +1,75 @@
+---
+- name: Почта для Let's Encrypt задана
+  ansible.builtin.assert:
+    that: front_acme_email is match('^[^@\s]+@[^@\s]+\.[a-z]{2,}$')
+    fail_msg: "Задайте front_acme_email в host_vars/{{ inventory_hostname }}.yml"
+    quiet: true
+
+- name: Папки фронта
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0750"
+  loop:
+    - "{{ front_dir }}"
+    - "{{ front_dir }}/caddy"
+    - "{{ front_dir }}/caddy/sites"
+
+# Сеть создаём сами, а не через compose фронта: проекты подключаются к ней
+# как к внешней и должны подниматься, даже когда фронт ещё не запущен.
+- name: Сеть {{ front_network }}
+  ansible.builtin.shell: |
+    set -eu
+    if docker network inspect {{ front_network | quote }} >/dev/null 2>&1; then
+      echo exists
+    else
+      docker network create --driver bridge \
+        --opt com.docker.network.driver.mtu={{ front_network_mtu | int }} \
+        {{ front_network | quote }} >/dev/null
+      echo created
+    fi
+  args:
+    executable: /bin/bash
+  register: front_net
+  changed_when: "'created' in front_net.stdout"
+
+- name: Сертификаты из прежнего Caddy
+  when: front_seed_caddy_data_from | length > 0
+  ansible.builtin.shell: |
+    set -eu
+    if docker volume inspect front_caddy_data >/dev/null 2>&1; then
+      echo skip; exit 0
+    fi
+    if ! docker volume inspect {{ front_seed_caddy_data_from | quote }} >/dev/null 2>&1; then
+      echo "нет тома {{ front_seed_caddy_data_from }}" >&2; exit 1
+    fi
+    docker volume create --label com.docker.compose.project=front \
+      --label com.docker.compose.volume=caddy_data front_caddy_data >/dev/null
+    docker run --rm --network none \
+      -v {{ front_seed_caddy_data_from | quote }}:/from:ro -v front_caddy_data:/to \
+      {{ front_caddy_image | quote }} sh -c 'cp -a /from/. /to/'
+    echo copied
+  args:
+    executable: /bin/bash
+  register: front_seed
+  changed_when: "'copied' in front_seed.stdout"
+
+- name: Caddyfile фронта
+  ansible.builtin.template:
+    src: Caddyfile.j2
+    dest: "{{ front_dir }}/caddy/Caddyfile"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+  register: front_caddyfile
+
+- name: Файл compose.yaml фронта
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ front_dir }}/compose.yaml"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+  register: front_compose

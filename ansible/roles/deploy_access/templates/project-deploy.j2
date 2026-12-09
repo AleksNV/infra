@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+#
+# Принудительная команда для ключей CI проектов (authorized_keys пользователя
+# {{ deploy_user }}): command="/usr/local/bin/project-deploy <проект>".
+# Что бы CI ни передал в ssh, выполнится только
+#   ~/apps/<проект>/deploy.sh <VAR>_IMAGE=<образ> [...]
+#
+# Вызов из CI (токен GITHUB_TOKEN запуска — на stdin, им скачивается образ;
+# хранится во временной папке и удаляется после деплоя):
+#   echo "$GITHUB_TOKEN" | ssh deploy@<хост> deploy GHCR_USER=<actor> BACKEND_IMAGE=ghcr.io/<org>/<образ>:<sha>
+# Без GHCR_USER — образ качается с постоянным входом deploy в ghcr.io
+# (vault_ghcr_* в group_vars/apps/vault.yml), если он настроен.
+{% raw %}
+set -euo pipefail
+
+project="${1:-}"
+[[ "$project" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "project-deploy: плохое имя проекта" >&2; exit 2; }
+script="$HOME/apps/$project/deploy.sh"
+[[ -x "$script" ]] || { echo "project-deploy: проект $project не развёрнут" >&2; exit 2; }
+
+read -r -a args <<< "${SSH_ORIGINAL_COMMAND:-}"
+[[ "${args[0]:-}" == deploy ]] && args=("${args[@]:1}")
+
+ghcr_user=""
+images=()
+for a in "${args[@]+"${args[@]}"}"; do
+  if [[ "$a" =~ ^GHCR_USER=[A-Za-z0-9][A-Za-z0-9-]*$ ]]; then
+    ghcr_user="${a#*=}"
+  elif [[ "$a" =~ ^[A-Z][A-Z0-9_]*_IMAGE=[a-z0-9./_-]+:[A-Za-z0-9._-]+$ ]]; then
+    images+=("$a")
+  else
+    echo "project-deploy: недопустимый аргумент: $a" >&2
+    exit 2
+  fi
+done
+(( ${#images[@]} > 0 )) || { echo "использование: deploy [GHCR_USER=<actor>] <VAR>_IMAGE=<образ:тег> [...]" >&2; exit 2; }
+
+if [[ -n "$ghcr_user" ]]; then
+  DOCKER_CONFIG="$(mktemp -d)"
+  export DOCKER_CONFIG
+  trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+  # Плагины docker (compose), поставленные в домашнюю папку, тоже нужны.
+  [[ -d "$HOME/.docker/cli-plugins" ]] && ln -s "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"
+  head -n 1 | docker login ghcr.io --username "$ghcr_user" --password-stdin >/dev/null
+fi
+
+"$script" "${images[@]}"
+{% endraw %}

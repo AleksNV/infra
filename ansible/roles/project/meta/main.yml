@@ -1,0 +1,11 @@
+---
+galaxy_info:
+  role_name: project
+  author: infra
+  description: Стек одного проекта по описанию из projects/<имя>/ — compose, Caddy, секреты, deploy.sh
+  license: proprietary
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Ubuntu
+      versions: [noble, jammy]
+dependencies: []

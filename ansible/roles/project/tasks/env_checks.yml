@@ -1,0 +1,28 @@
+---
+# Домены, которые проект хранит ещё и в своём env (например, DOMAIN в
+# backend.env): если они расходятся с project.yml, Caddy и бэкенд будут
+# обслуживать разные адреса — останавливаемся.
+- name: "Прочитать env для сверки — {{ project_name }}"
+  ansible.builtin.slurp:
+    path: "{{ project_dir }}/{{ project_cfg.env_checks.file }}"
+  register: project_env_raw
+  no_log: true
+  failed_when: false
+
+- name: "Значения в env совпадают с project.yml — {{ project_name }}"
+  ansible.builtin.assert:
+    that: _env[item.key] is not defined or (_env[item.key] | trim | trim('"\'')) == item.value
+    fail_msg: >-
+      В {{ project_cfg.env_checks.file }} {{ item.key }}={{ _env[item.key] | default('') | trim | trim('"\'') }},
+      а в projects/{{ project_name }}/project.yml — {{ item.value }}.
+    quiet: true
+  loop: "{{ project_cfg.env_checks.expect | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  vars:
+    _text: "{{ project_env_raw.content | default('') | b64decode }}"
+    _env: >-
+      {{ dict(_text.splitlines()
+              | map('trim')
+              | select('match', '^[A-Z_][A-Z0-9_]*=')
+              | map('split', '=', 1)) }}

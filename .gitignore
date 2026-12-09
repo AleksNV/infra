@@ -1,0 +1,22 @@
+# OpenTofu
+tofu/**/.terraform/
+tofu/**/terraform.tfvars
+tofu/**/backend.hcl
+tofu/**/*.tfstate
+tofu/**/*.tfstate.*
+tofu/**/*.tfplan
+
+# Ansible
+ansible/.collections/
+**/vault.yml.dec
+**/__pycache__/
+
+# Выгруженный сертификат edge (публичный, но его место — server/deploy/certs Seonsai)
+out/
+
+# Локальные переменные окружения с токенами (source .envrc)
+.envrc
+**/.envrc
+
+# Мусор, который нужно удалить руками
+_to_delete/

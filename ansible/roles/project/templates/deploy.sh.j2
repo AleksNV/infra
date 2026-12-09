@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+#
+# Деплой проекта {{ project_name }}. Вызывают CI (через project-deploy) и Ansible:
+#   ./deploy.sh BACKEND_IMAGE={{ project_cfg.registry }}/<образ>:<sha>
+#       записать образ в .images.env, скачать и перезапустить сервис;
+#       переменные: {{ project_cfg.images | list | join(', ') }};
+#   ./deploy.sh
+#       поднять стек: {{ project_cfg.base_services | default([]) | map(attribute='service') | join(', ') }} и все сервисы, у которых в .images.env есть образ;
+#   ./deploy.sh --recreate <сервис> [...]
+#       пересоздать сервисы (после смены секретов);
+#   ./deploy.sh --reload-web
+#       перечитать Caddyfile проекта без перезапуска.
+# После запуска проверяет каждый затронутый сервис. Если новый образ не
+# поднялся, возвращает предыдущий из .images.env и завершается с ошибкой.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+IMAGES=.images.env
+REGISTRY={{ project_cfg.registry | quote }}
+WEB={{ project_cfg.web.service | quote }}
+declare -A SERVICE_OF=(
+{% for var, img in project_cfg.images.items() %}
+  [{{ var }}]={{ img.service | quote }}
+{% endfor %}
+)
+# Проверка после запуска: running | http | healthy | cmd | oneshot | none.
+declare -A CHECK=(
+{% for svc in (project_cfg.images.values() | list) + (project_cfg.base_services | default([])) %}
+  [{{ svc.service }}]={{ svc.check | default('running') | quote }}
+{% endfor %}
+)
+declare -A CHECK_ARG=(
+{% for svc in (project_cfg.images.values() | list) + (project_cfg.base_services | default([])) %}
+{% if svc.url is defined or svc.cmd is defined %}
+  [{{ svc.service }}]={{ (svc.url | default(svc.cmd)) | quote }}
+{% endif %}
+{% endfor %}
+)
+# Сколько секунд ждать сервис.
+declare -A TIMEOUT=(
+{% for svc in (project_cfg.images.values() | list) + (project_cfg.base_services | default([])) %}
+  [{{ svc.service }}]={{ svc.timeout | default(60) | int }}
+{% endfor %}
+)
+# Всегда запущены, образ не из CI.
+BASE=({{ project_cfg.base_services | default([]) | map(attribute='service') | map('quote') | join(' ') }})
+{% raw %}
+compose() { docker compose --env-file "$IMAGES" -f compose.yaml "$@"; }
+
+[[ -f "$IMAGES" ]] || install -m 600 /dev/null "$IMAGES"
+
+# CI нескольких репозиториев, нескольких проектов и Ansible могут прийти
+# одновременно — по очереди на весь сервер: `docker image prune` одного
+# деплоя обрывает `docker compose pull` другого.
+exec 9>../.deploy.lock
+flock 9
+
+set_image() {
+  { grep -v "^${1}=" "$IMAGES" || true; [[ -z "$2" ]] || echo "${1}=${2}"; } > "$IMAGES.new"
+  chmod 600 "$IMAGES.new"
+  mv "$IMAGES.new" "$IMAGES"
+}
+
+# Проверка сервиса после запуска: 0 — живой.
+check() {
+  local svc="$1" kind="${CHECK[$1]:-running}" arg="${CHECK_ARG[$1]:-}" limit="${TIMEOUT[$1]:-60}" id code
+  if [[ "$kind" == none ]]; then return 0; fi
+  if [[ "$kind" == oneshot ]]; then
+    id="$(compose ps -a -q "$svc")"
+    [[ -n "$id" ]] || return 1
+    code="$(timeout "$limit" docker wait "$id" || echo 124)"
+    [[ "$code" == 0 ]]
+    return
+  fi
+  local deadline=$((SECONDS + limit))
+  while (( SECONDS < deadline )); do
+    id="$(compose ps -q "$svc" 2>/dev/null || true)"
+    if [[ -n "$id" ]]; then
+      case "$kind" in
+        running)
+          [[ "$(docker inspect --format '{{.State.Running}}' "$id" 2>/dev/null)" == true ]] && return 0 ;;
+        healthy)
+          [[ "$(docker inspect --format '{{.State.Health.Status}}' "$id" 2>/dev/null)" == healthy ]] && return 0 ;;
+        http)
+          compose exec -T "$WEB" wget -q -T 3 -O /dev/null "$arg" 2>/dev/null && return 0 ;;
+        cmd)
+          compose exec -T "$svc" sh -c "$arg" >/dev/null 2>&1 && return 0 ;;
+        *) echo "неизвестная проверка $kind у $svc" >&2; return 1 ;;
+      esac
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+mode=up
+pull=0
+targets=()
+declare -A VAR_OF=()   # сервис → переменная образа, которую меняем
+declare -A PREV=()     # сервис → прежний образ (пусто — не было)
+
+for arg in "$@"; do
+  case "$arg" in
+    --recreate) mode=recreate ;;
+    --reload-web) mode=reload ;;
+    *=*)
+      var="${arg%%=*}"
+      img="${arg#*=}"
+      [[ -n "${SERVICE_OF[$var]+x}" ]] || { echo "неизвестная переменная образа: $var" >&2; exit 2; }
+      [[ "$img" == "$REGISTRY/"* && "$img" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+$ ]] \
+        || { echo "образ не из $REGISTRY или без тега: $img" >&2; exit 2; }
+      svc="${SERVICE_OF[$var]}"
+      PREV[$svc]="$(grep "^${var}=" "$IMAGES" | tail -1 | cut -d= -f2- || true)"
+      VAR_OF[$svc]="$var"
+      set_image "$var" "$img"
+      targets+=("$svc")
+      pull=1
+      ;;
+    -*) echo "неизвестный ключ: $arg" >&2; exit 2 ;;
+    *)
+      [[ "$mode" == recreate ]] || { echo "имя сервиса без --recreate: $arg" >&2; exit 2; }
+      targets+=("$arg")
+      ;;
+  esac
+done
+
+if [[ "$mode" == reload ]]; then
+  if [[ -z "$(compose ps --status running -q "$WEB")" ]]; then
+    echo "$WEB не запущен — перечитывать нечего"
+    exit 0
+  fi
+  compose exec -T "$WEB" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+  exit 0
+fi
+
+if [[ "$mode" == recreate ]]; then
+  [[ ${#targets[@]} -gt 0 ]] || { echo "--recreate: укажите сервисы" >&2; exit 2; }
+  # Сервисы из CI, которые ещё ни разу не выкатывались, пропускаем.
+  kept=()
+  for svc in "${targets[@]}"; do
+    var=""
+    for v in "${!SERVICE_OF[@]}"; do [[ "${SERVICE_OF[$v]}" == "$svc" ]] && var="$v"; done
+    if [[ -n "$var" ]] && ! grep -q "^${var}=." "$IMAGES"; then
+      echo "$svc: образа ещё нет в $IMAGES — пропускаю"
+      continue
+    fi
+    kept+=("$svc")
+  done
+  targets=("${kept[@]+"${kept[@]}"}")
+  [[ ${#targets[@]} -gt 0 ]] || exit 0
+  compose up -d --no-deps --force-recreate "${targets[@]}"
+elif (( pull )); then
+  compose pull "${targets[@]}"
+  compose up -d --no-deps --force-recreate "${targets[@]}"
+else
+  # Без аргументов: базовые сервисы + всё, у чего есть образ. Одноразовые
+  # запускаем, только если их ещё не было (иначе зря перекопируют статику).
+  while IFS='=' read -r var img; do
+    [[ -n "${SERVICE_OF[$var]+x}" && -n "${img:-}" ]] || continue
+    svc="${SERVICE_OF[$var]}"
+    if [[ "${CHECK[$svc]:-}" == oneshot && -n "$(compose ps -a -q "$svc")" ]]; then continue; fi
+    targets+=("$svc")
+  done < "$IMAGES"
+  targets=("${BASE[@]+"${BASE[@]}"}" "${targets[@]+"${targets[@]}"}")
+  [[ ${#targets[@]} -gt 0 ]] || { echo "нечего запускать"; exit 0; }
+  compose up -d --remove-orphans "${targets[@]}"
+fi
+
+for svc in "${targets[@]}"; do
+  if check "$svc"; then
+    echo "$svc: ok"
+    continue
+  fi
+  echo "$svc: не поднялся" >&2
+  compose logs --tail 100 "$svc" >&2 || true
+  if [[ -n "${VAR_OF[$svc]+x}" ]]; then
+    prev="${PREV[$svc]}"
+    set_image "${VAR_OF[$svc]}" "$prev"
+    if [[ -n "$prev" ]]; then
+      echo "$svc: откат на $prev" >&2
+      compose up -d --no-deps --force-recreate "$svc" || true
+    else
+      echo "$svc: предыдущего образа нет" >&2
+    fi
+  fi
+  exit 1
+done
+
+if (( pull )); then docker image prune -f >/dev/null; fi
+{% endraw %}

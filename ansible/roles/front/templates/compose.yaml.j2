@@ -1,0 +1,33 @@
+# {{ ansible_managed }}
+# Общий фронт: единственный, кто слушает 80/443 на этом сервере.
+name: front
+
+services:
+  caddy:
+    image: {{ front_caddy_image }}
+    container_name: front-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      # Папкой, а не файлом: после замены файлов `caddy reload` видит новые.
+      - ./caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [{{ front_network }}]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  {{ front_network }}:
+    external: true
+    name: {{ front_network }}

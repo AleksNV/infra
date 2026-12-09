@@ -1,0 +1,36 @@
+---
+# Серверы проектов: базовая настройка, общий фронт, проекты хоста.
+#   ansible-playbook playbooks/apps.yml --check --diff
+#   ansible-playbook playbooks/apps.yml
+# Только проекты (без базовой настройки и фронта): --tags projects.
+- name: Серверы проектов
+  hosts: apps
+  become: true
+  roles:
+    - role: common
+      tags: [base]
+    - role: docker
+      tags: [base]
+    - role: front
+      tags: [front]
+    - role: deploy_access
+      tags: [access]
+  tasks:
+    - name: Проекты хоста
+      ansible.builtin.include_role:
+        name: project
+        apply:
+          tags: [projects]
+      loop: "{{ host_projects }}"
+      loop_control:
+        loop_var: project_name
+      tags: [projects]
+
+    - name: Запустить или перезагрузить фронт
+      ansible.builtin.include_role:
+        name: front
+        tasks_from: up.yml
+        apply:
+          tags: [front, projects]
+      when: front_active | bool and not ansible_check_mode
+      tags: [front, projects]

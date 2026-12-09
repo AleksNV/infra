@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# Ключи CI проектов: каждый может только запустить deploy.sh своего проекта.
+{% for name, cfg in (deploy_access_projects | default({})).items() %}
+{% for key in cfg.ci_ssh_public_keys | default([]) %}
+restrict,command="/usr/local/bin/project-deploy {{ name }}" {{ key | trim }}
+{% endfor %}
+{% endfor %}
+{% for key in deploy_access_extra_ssh_public_keys %}
+{{ key | trim }}
+{% endfor %}

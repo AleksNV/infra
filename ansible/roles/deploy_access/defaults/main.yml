@@ -1,0 +1,16 @@
+---
+# Доступ CI проектов к серверу. У каждого проекта свои ключи
+# (ci_ssh_public_keys в projects/<проект>/project.yml), и каждый ключ
+# может только одно: запустить deploy.sh своего проекта с образами
+# своего реестра. Обычный вход под deploy таким ключом невозможен.
+
+# Ключи без ограничений (для себя), если нужен вход под deploy.
+deploy_access_extra_ssh_public_keys: []
+
+# Постоянный вход deploy в GHCR — необязателен. Обычно образ качается
+# временным GITHUB_TOKEN запуска CI (см. project-deploy). Постоянный вход
+# нужен, если Ansible должен поднять стек с образами, которых ещё нет на
+# сервере: PAT (classic) с read:packages от аккаунта с доступом к пакетам
+# всех организаций проектов.
+deploy_access_ghcr_username: "{{ vault_ghcr_username | default('') }}"
+deploy_access_ghcr_token: "{{ vault_ghcr_token | default('') }}"

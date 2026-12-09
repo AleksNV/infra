@@ -1,0 +1,7 @@
+---
+# Ключи CI сервисов узла (ai-service, notify-service) для пользователя deploy.
+# Пусто — authorized_keys не трогаем (ключ кладёт cloud-init из tofu).
+deploy_ssh_public_keys: []
+
+# Реестр образов сервисов узла.
+image_registry: ghcr.io/seonsai

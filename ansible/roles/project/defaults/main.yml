@@ -1,0 +1,6 @@
+---
+# Стеки проектов на сервере: ~deploy/apps/<проект>/.
+project_apps_dir: "/home/{{ deploy_user }}/apps"
+
+# Образ внутреннего Caddy проекта по умолчанию (для `caddy validate`).
+project_default_web_image: caddy:2-alpine

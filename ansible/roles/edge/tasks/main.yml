@@ -1,0 +1,95 @@
+---
+- name: Проверить настройки
+  ansible.builtin.import_tasks: validate.yml
+
+- name: Подготовить конфиги сервисов
+  ansible.builtin.import_tasks: facts.yml
+
+- name: Папка узла
+  ansible.builtin.file:
+    path: "{{ edge_dir }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0750"
+
+- name: Сертификат
+  ansible.builtin.import_tasks: cert.yml
+
+- name: Скрипт деплоя
+  ansible.builtin.template:
+    src: deploy.sh.j2
+    dest: "{{ edge_dir }}/deploy.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Список образов (его ведёт CI, Ansible только создаёт файл)
+  ansible.builtin.copy:
+    dest: "{{ edge_dir }}/.images.env"
+    content: ""
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+    force: false
+
+- name: Файл compose.yaml
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ edge_dir }}/compose.yaml"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+  notify: Перезапустить сервисы edge
+
+- name: Конфиг и секреты ai-service
+  when: edge_ai_service_enabled
+  block:
+    - name: Конфиг ai-service (ai-config.yaml)
+      ansible.builtin.template:
+        src: yaml.j2
+        dest: "{{ edge_dir }}/ai-config.yaml"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0644"
+      vars:
+        edge_yaml: "{{ edge_ai_config }}"
+      notify: Перезапустить сервисы edge
+
+    - name: Секреты ai-service (ai.env)
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ edge_dir }}/ai.env"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+      vars:
+        edge_env: "{{ edge_ai_env }}"
+      no_log: true
+      notify: Перезапустить сервисы edge
+
+- name: Конфиг и секреты notify-service
+  when: edge_notify_service_enabled
+  block:
+    - name: Конфиг notify-service (notify.yaml)
+      ansible.builtin.template:
+        src: yaml.j2
+        dest: "{{ edge_dir }}/notify.yaml"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0644"
+      vars:
+        edge_yaml: "{{ edge_notify_config }}"
+      notify: Перезапустить сервисы edge
+
+    - name: Секреты notify-service (notify.env)
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ edge_dir }}/notify.env"
+        owner: "{{ deploy_user }}"
+        group: "{{ deploy_user }}"
+        mode: "0600"
+      vars:
+        edge_env: "{{ edge_notify_env }}"
+      no_log: true
+      notify: Перезапустить сервисы edge

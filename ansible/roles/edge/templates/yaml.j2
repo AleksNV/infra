@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# Секретов здесь нет: ${VAR} подставляет сервис из своего *.env.
+{{ edge_yaml | to_nice_yaml(indent=2, width=1000) }}

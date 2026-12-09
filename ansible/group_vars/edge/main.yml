@@ -1,0 +1,63 @@
+---
+common_ssh_permit_root_login: "no"
+common_swap_mb: 1024
+common_fail2ban: true
+docker_manage_daemon_json: true
+
+# Постоянный IP узла (reserved IP DigitalOcean). На него выписывается сертификат.
+edge_public_ip: "{{ ansible_host }}"
+# Сертификат узла из vault (если сохранён) — переживает пересоздание droplet.
+edge_tls_cert_pem: "{{ vault_edge_tls_cert_pem | default('') }}"
+edge_tls_key_pem: "{{ vault_edge_tls_key_pem | default('') }}"
+
+# --- ai-service -------------------------------------------------------------
+# Клиенты: у каждого свои токены (второй — для ротации). Значения — в vault.
+edge_ai_clients:
+  - name: seonsai-prod
+    tokens: "{{ vault_ai_tokens['seonsai-prod'] }}"
+  - name: seonsai-dev
+    tokens: "{{ vault_ai_tokens['seonsai-dev'] | default([]) }}"
+
+edge_ai_routes:
+  - name: openai
+    prefix: /openai
+    upstream: https://api.openai.com
+    clients: [seonsai-prod, seonsai-dev]
+    allow:
+      - POST /v1/responses
+      - POST /v1/images/generations
+      - POST /v1/images/edits
+      - GET /v1/models
+    strip_headers: [OpenAI-Organization, OpenAI-Project]
+    set_headers:
+      Authorization: "Bearer ${OPENAI_API_KEY}"
+      OpenAI-Organization: "${OPENAI_ORG_ID:-}"
+      OpenAI-Project: "${OPENAI_PROJECT_ID:-}"
+    timeout: 15m
+    max_body: 64MiB
+    max_concurrent: 16
+
+# Секреты провайдеров для ${VAR} в маршрутах (имя переменной → значение).
+edge_ai_provider_env:
+  OPENAI_API_KEY: "{{ vault_openai_api_key }}"
+  OPENAI_ORG_ID: "{{ vault_openai_org_id | default('') }}"
+  OPENAI_PROJECT_ID: "{{ vault_openai_project_id | default('') }}"
+
+# Один бот — один проект. callback_url пустой — проект только отправляет.
+edge_notify_projects:
+  # Seonsai — включить, когда будет бот и модуль notification в бэкенде.
+  # - name: seonsai
+  #   bot_token: "{{ vault_notify['seonsai'].bot_token }}"
+  #   api_tokens: "{{ vault_notify['seonsai'].api_tokens }}"
+  #   callback_url: "https://api.seonsai.ru/v1/integrations/telegram/webhook"
+  #   callback_token: "{{ vault_notify['seonsai'].callback_token }}"
+  # Прошлый проект: бот @citrusum_bot, бэкенд на app.citrusum.ru (пути с /api,
+  # отдельного API-домена нет). Токены те же, что были у ntf.citrusum.ru.
+  - name: citrusum
+    bot_token: "{{ vault_notify['citrusum'].bot_token }}"
+    api_tokens: "{{ vault_notify['citrusum'].api_tokens }}"
+    callback_url: "https://app.citrusum.ru/api/v1/integrations/telegram/webhook"
+    callback_token: "{{ vault_notify['citrusum'].callback_token }}"
+  # - name: alerts
+  #   bot_token: "{{ vault_notify['alerts'].bot_token }}"
+  #   api_tokens: "{{ vault_notify['alerts'].api_tokens }}"

@@ -1,0 +1,36 @@
+---
+- name: Установлен ли Docker
+  ansible.builtin.command: docker --version
+  register: docker_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false  # только чтение: нужно и в --check
+
+# Если Docker уже стоит (например, docker-ce из репозитория Docker на сервере
+# в РФ), не трогаем его: смена пакета означает переустановку.
+- name: Установить Docker из пакетов Ubuntu
+  ansible.builtin.apt:
+    name: "{{ docker_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: docker_installed.rc != 0
+
+- name: Настройки демона Docker
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ docker_daemon_config | to_nice_json }}\n"
+    mode: "0644"
+  when: docker_manage_daemon_json
+  notify: Перезапустить docker
+
+- name: Docker включён
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Плагин docker compose v2 доступен
+  ansible.builtin.command: docker compose version
+  changed_when: false
+  check_mode: false  # только чтение: нужно и в --check

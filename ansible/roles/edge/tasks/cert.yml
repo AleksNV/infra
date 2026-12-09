@@ -1,0 +1,152 @@
+---
+# Самоподписанный сертификат на IP узла (CA:FALSE, только serverAuth).
+# Бэкенды проектов доверяют именно ему: его публичная часть лежит в
+# server/deploy/certs/ai-service.cer. Ключ либо выпускается на сервере,
+# либо приходит из vault (чтобы пересоздание droplet не меняло сертификат).
+
+- name: Папка tls
+  ansible.builtin.file:
+    path: "{{ edge_dir }}/tls"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Сертификат и ключ из vault
+  when: edge_tls_cert_pem | length > 0 and edge_tls_key_pem | length > 0
+  block:
+    - name: Сертификат из vault
+      ansible.builtin.copy:
+        dest: "{{ edge_dir }}/tls/cert.pem"
+        content: "{{ edge_tls_cert_pem | trim }}\n"
+        owner: root
+        group: root
+        mode: "0444"
+      notify: Перезапустить сервисы edge
+
+    - name: Ключ из vault
+      ansible.builtin.copy:
+        dest: "{{ edge_dir }}/tls/key.pem"
+        content: "{{ edge_tls_key_pem | trim }}\n"
+        owner: "{{ edge_container_uid }}"
+        group: "{{ edge_container_uid }}"
+        mode: "0400"
+      no_log: true
+      notify: Перезапустить сервисы edge
+
+- name: Выпуск сертификата на узле (в vault его нет)
+  when: edge_tls_cert_pem | length == 0 or edge_tls_key_pem | length == 0
+  block:
+    - name: Есть ли сертификат
+      ansible.builtin.stat:
+        path: "{{ edge_dir }}/tls/cert.pem"
+      register: edge_cert_file
+
+    - name: На какой IP выписан текущий сертификат
+      ansible.builtin.command: openssl x509 -in {{ edge_dir }}/tls/cert.pem -noout -ext subjectAltName
+      register: edge_cert_san
+      changed_when: false
+      # Нечитаемый (битый) сертификат не роняет роль: он просто «не подходит»,
+      # и дальше решает edge_cert_force.
+      failed_when: false
+      when: edge_cert_file.stat.exists
+      check_mode: false  # только чтение: нужно и в --check
+
+    - name: Сертификат выписан на другой IP
+      ansible.builtin.fail:
+        msg: >-
+          Сертификат на узле не подходит к {{ edge_public_ip }}:
+          {{ (edge_cert_san.stdout | trim) or (edge_cert_san.stderr | trim) }}.
+          Перевыпуск ломает доверие бэкендов: запустите с -e edge_cert_force=true, затем
+          положите новый ai-service.cer в server/deploy/certs и пересоберите бэкенд.
+      when:
+        - edge_cert_file.stat.exists
+        - ("IP Address:" ~ edge_public_ip) not in edge_cert_san.stdout
+        - not edge_cert_force | bool
+
+    - name: Выпустить сертификат
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - ec
+          - -pkeyopt
+          - ec_paramgen_curve:P-256
+          - -nodes
+          - -keyout
+          - "{{ edge_dir }}/tls/key.pem"
+          - -out
+          - "{{ edge_dir }}/tls/cert.pem"
+          - -days
+          - "{{ edge_cert_days }}"
+          - -subj
+          - /CN=seonsai-edge
+          - -addext
+          - "subjectAltName=IP:{{ edge_public_ip }}"
+          - -addext
+          - basicConstraints=critical,CA:FALSE
+          - -addext
+          - keyUsage=critical,digitalSignature
+          - -addext
+          - extendedKeyUsage=serverAuth
+      when: >-
+        edge_cert_force | bool or
+        not edge_cert_file.stat.exists or
+        ("IP Address:" ~ edge_public_ip) not in edge_cert_san.stdout
+      changed_when: true
+      notify: Перезапустить сервисы edge
+
+    - name: Ключ читает только пользователь контейнеров
+      ansible.builtin.file:
+        path: "{{ edge_dir }}/tls/key.pem"
+        owner: "{{ edge_container_uid }}"
+        group: "{{ edge_container_uid }}"
+        mode: "0400"
+      # В --check сертификат не выпускается — на новом узле файла ещё нет.
+      when: edge_cert_file.stat.exists or not ansible_check_mode
+
+    - name: Сертификат читают все
+      ansible.builtin.file:
+        path: "{{ edge_dir }}/tls/cert.pem"
+        owner: root
+        group: root
+        mode: "0444"
+      when: edge_cert_file.stat.exists or not ansible_check_mode
+
+    - name: Подсказка — сохранить сертификат в vault
+      ansible.builtin.debug:
+        msg: >-
+          Сертификат выпущен на узле. Чтобы пересоздание droplet не меняло его,
+          сохраните пару в group_vars/edge/vault.yml как vault_edge_tls_cert_pem и
+          vault_edge_tls_key_pem (см. README, «Сертификат в vault»).
+
+- name: Есть ли установленный сертификат
+  ansible.builtin.stat:
+    path: "{{ edge_dir }}/tls/cert.pem"
+  register: edge_cert_now
+
+- name: На какой IP выписан установленный сертификат
+  ansible.builtin.command: openssl x509 -in {{ edge_dir }}/tls/cert.pem -noout -ext subjectAltName
+  register: edge_cert_installed_san
+  changed_when: false
+  when: edge_cert_now.stat.exists
+  check_mode: false  # только чтение: нужно и в --check
+
+- name: Сертификат подходит к IP узла
+  ansible.builtin.assert:
+    that: ("IP Address:" ~ edge_public_ip) in edge_cert_installed_san.stdout
+    fail_msg: >-
+      Установленный сертификат выписан не на {{ edge_public_ip }}:
+      {{ edge_cert_installed_san.stdout | trim }}. Если он из vault — обновите
+      vault_edge_tls_*_pem или уберите их, чтобы выпустить новый.
+    quiet: true
+  when: edge_cert_now.stat.exists
+
+- name: Забрать публичный сертификат для бэкендов
+  ansible.builtin.fetch:
+    src: "{{ edge_dir }}/tls/cert.pem"
+    dest: "{{ edge_cert_export_path }}"
+    flat: true
+  when: edge_cert_now.stat.exists

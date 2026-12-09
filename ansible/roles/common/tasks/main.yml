@@ -1,0 +1,86 @@
+---
+- name: Не закрыть себе доступ — root нельзя запрещать, пока Ansible ходит под root
+  ansible.builtin.assert:
+    that: not (common_ssh_manage and ansible_user == 'root' and common_ssh_permit_root_login == 'no')
+    fail_msg: >-
+      ansible_user=root, а common_ssh_permit_root_login=no: после применения
+      вход под root закроется. Сначала заведите пользователя с sudo и укажите его
+      в inventory, либо оставьте prohibit-password.
+    quiet: true
+
+- name: Базовые пакеты
+  ansible.builtin.apt:
+    name: "{{ common_packages + (['fail2ban'] if common_fail2ban else []) }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Автоматические обновления безопасности
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    mode: "0644"
+
+- name: Служба fail2ban включена
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    enabled: true
+    state: started
+  when: common_fail2ban
+
+- name: SSH — только ключи
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  when: common_ssh_manage
+  notify: Перезапустить ssh
+
+- name: Swap
+  when: common_swap_mb | int > 0
+  block:
+    - name: Есть ли swap-файл
+      ansible.builtin.stat:
+        path: /swapfile
+      register: common_swapfile
+
+    - name: Создать swap-файл
+      ansible.builtin.shell: |
+        set -e
+        fallocate -l {{ common_swap_mb }}M /swapfile
+        chmod 600 /swapfile
+        mkswap /swapfile
+        swapon /swapfile
+      args:
+        executable: /bin/bash
+      changed_when: true
+      when: not common_swapfile.stat.exists
+
+    - name: Swap в fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: /swapfile none swap sw 0 0
+        regexp: '^/swapfile\s'
+
+- name: Группа docker
+  ansible.builtin.group:
+    name: docker
+    system: true
+
+- name: Пользователь деплоя из CI, только docker — {{ deploy_user }}
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: /bin/bash
+    groups: [docker]
+    append: true
+    password_lock: true
+
+- name: Ключи CI пользователя деплоя — {{ deploy_user }}
+  ansible.posix.authorized_key:
+    user: "{{ deploy_user }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ deploy_ssh_public_keys }}"

@@ -1,0 +1,99 @@
+# Шаблон деплоя для репозитория проекта (server, cabinet, admin, site, ...).
+# Положить как .github/workflows/deploy.yml и поменять env ниже. Если в
+# репозитории уже есть сборка (тесты, build-args) — оставить её и заменить
+# только job deploy.
+#
+# Секреты репозитория (Settings → Secrets and variables → Actions). На
+# бесплатном плане приватные репозитории не видят секретов организации,
+# поэтому — в каждом репозитории проекта:
+#   DEPLOY_HOST             IP сервера проектов
+#   DEPLOY_SSH_KEY          приватный ключ CI проекта; его публичная часть —
+#                           ci_ssh_public_keys в infra/ansible/projects/<проект>/project.yml
+#   DEPLOY_SSH_KNOWN_HOSTS  ssh-keyscan -t ed25519 <IP сервера>
+#
+# Ключ CI может только одно: запустить deploy.sh своего проекта
+# (/usr/local/bin/project-deploy на сервере). compose, Caddyfile и env CI
+# больше не трогает — их ведёт infra. PAT для GHCR не нужен: сервер качает
+# образ временным GITHUB_TOKEN этого запуска.
+name: deploy
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  # Имя образа: ghcr.io/<организация>/<IMAGE_NAME>.
+  IMAGE_NAME: citrusum-backend
+  # Переменная образа в deploy.sh проекта (images в project.yml).
+  IMAGE_VAR: BACKEND_IMAGE
+
+concurrency:
+  group: deploy-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & push image
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          owner_lc="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          base="ghcr.io/${owner_lc}/${IMAGE_NAME}"
+          echo "image=${base}:${SHA}" >> "$GITHUB_OUTPUT"
+          echo "image_latest=${base}:latest" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.image_latest }}
+          cache-from: type=gha,scope=${{ env.IMAGE_NAME }}
+          cache-to: type=gha,mode=max,scope=${{ env.IMAGE_NAME }}
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: deploy.sh на сервере
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          GHCR_USER: ${{ github.actor }}
+          # Действует только во время этого запуска: им сервер скачивает образ.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/deploy -o BatchMode=yes -o IdentitiesOnly=yes \
+            "deploy@${DEPLOY_HOST}" deploy "GHCR_USER=${GHCR_USER}" "${IMAGE_VAR}=${IMAGE}"

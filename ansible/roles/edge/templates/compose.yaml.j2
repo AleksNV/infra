@@ -1,0 +1,47 @@
+# {{ ansible_managed }}
+# Сервисы зарубежного узла. Образы выставляет CI в .images.env
+# (./deploy.sh AI_SERVICE_IMAGE=...), всё остальное — Ansible.
+name: edge
+
+x-common: &common
+  restart: unless-stopped
+  user: "{{ edge_container_uid }}:{{ edge_container_uid }}"
+  read_only: true
+  tmpfs: [/tmp]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+{% if edge_ai_service_enabled %}
+  ai-service:
+    <<: *common
+    image: ${AI_SERVICE_IMAGE:-{{ image_registry }}/ai-service:latest}
+    env_file: [./ai.env]
+    environment:
+      CONFIG_FILE: /etc/ai-service/config.yaml
+    ports: ["{{ edge_ai_port }}:8443"]
+    volumes:
+      - ./ai-config.yaml:/etc/ai-service/config.yaml:ro
+      - ./tls:/etc/edge/tls:ro
+    # Генерация идёт минутами: даём текущим запросам завершиться.
+    stop_grace_period: 11m
+{% endif %}
+{% if edge_notify_service_enabled %}
+  notify-service:
+    <<: *common
+    image: ${NOTIFY_SERVICE_IMAGE:-{{ image_registry }}/notify-service:latest}
+    env_file: [./notify.env]
+    environment:
+      CONFIG_FILE: /etc/notify-service/notify.yaml
+    ports: ["{{ edge_notify_port }}:8443"]
+    volumes:
+      - ./notify.yaml:/etc/notify-service/notify.yaml:ro
+      - ./tls:/etc/edge/tls:ro
+    stop_grace_period: 15s
+    # Ровно один экземпляр: Telegram отдаёт апдейты бота одному потребителю.
+    deploy:
+      replicas: 1
+{% endif %}

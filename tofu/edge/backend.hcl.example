@@ -1,0 +1,21 @@
+# Состояние OpenTofu в S3 Рег.облака. Скопировать в backend.hcl (в .gitignore):
+#   tofu init -backend-config=backend.hcl
+# Ключи S3: export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...
+
+bucket = "seonsai-infra"            # отдельный приватный бакет под состояние
+key    = "tofu/edge.tfstate"
+region = "ru-1"                     # любое значение, S3 Рег.облака его не проверяет
+
+endpoints = {
+  s3 = "https://s3.regru.cloud"     # сверить с адресом в панели Рег.облака
+}
+
+use_path_style              = true
+skip_credentials_validation = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_s3_checksum            = true
+
+# Блокировки состояния нет: S3 Рег.облака не поддерживает DynamoDB-lock.
+# Узлом управляет один человек — не запускайте apply параллельно.

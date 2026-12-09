@@ -1,0 +1,36 @@
+---
+# Шаблон секретов узла. Рабочий файл — group_vars/edge/vault.yml,
+# хранится в репозитории только в зашифрованном виде:
+#   cp group_vars/edge/vault.yml.example group_vars/edge/vault.yml
+#   # заполнить
+#   ansible-vault encrypt group_vars/edge/vault.yml
+#   ansible-vault edit group_vars/edge/vault.yml      # правки потом
+# Токены: openssl rand -hex 32
+
+vault_openai_api_key: "sk-..."
+vault_openai_org_id: ""
+vault_openai_project_id: ""
+
+vault_ai_tokens:
+  seonsai-prod: ["<64 hex>"]         # = OPENAI_API_KEY в backend.env прода
+  seonsai-dev: ["<64 hex>"]
+
+vault_notify:
+  seonsai:
+    bot_token: "123456:ABC..."       # @BotFather, новый бот Seonsai
+    api_tokens: ["<64 hex>"]         # = NOTIFICATION_GATEWAY_API_TOKEN в backend.env
+    callback_token: "<64 hex>"       # = NOTIFICATION_GATEWAY_CALLBACK_TOKEN в backend.env
+  citrusum:
+    bot_token: "123456:ABC..."       # @citrusum_bot, TELEGRAM_BOT_TOKEN бэкенда Citrusum
+    api_tokens: ["<64 hex>"]         # = NOTIFICATION_GATEWAY_API_TOKEN бэкенда Citrusum
+    callback_token: "<64 hex>"       # = NOTIFICATION_GATEWAY_CALLBACK_TOKEN бэкенда Citrusum
+
+# Сертификат узла (PEM). Пусто или нет — роль выпустит новый на узле.
+# Заполнить после первого прогона edge.yml (README, «Сертификат в vault»),
+# чтобы пересоздание droplet не меняло сертификат.
+# vault_edge_tls_cert_pem: |
+#   -----BEGIN CERTIFICATE-----
+#   ...
+# vault_edge_tls_key_pem: |
+#   -----BEGIN PRIVATE KEY-----
+#   ...

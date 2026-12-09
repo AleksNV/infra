@@ -1,0 +1,72 @@
+# Citrusum. Репозитории: github.com/citrusum/{server,cabinet,admin,site,strapi}.
+# Схема полей — README.md, раздел «Описание проекта».
+
+registry: ghcr.io/citrusum
+
+# Все домены проекта: фронт выпускает на них сертификаты и отправляет во
+# внутренний Caddy проекта.
+domains:
+  - citrusum.ru
+  - app.citrusum.ru
+  - admin.citrusum.ru
+  - cms.citrusum.ru
+
+# Для шаблонов compose.yaml.j2 и Caddyfile.j2.
+site_domain: citrusum.ru
+app_domain: app.citrusum.ru
+admin_domain: admin.citrusum.ru
+cms_domain: cms.citrusum.ru
+
+# Внутренний Caddy: в сети front под именем citrusum-web.
+web:
+  service: caddy
+  port: 80
+
+# Всегда запущены, образ не из CI.
+base_services:
+  - service: caddy
+
+# Образы из CI: <VAR>_IMAGE → сервис compose и проверка после запуска.
+images:
+  BACKEND_IMAGE:
+    service: backend
+    check: http
+    url: http://backend:8081/health
+  CABINET_IMAGE:
+    service: cabinet-deploy
+    check: oneshot
+  ADMIN_IMAGE:
+    service: admin-deploy
+    check: oneshot
+  SITE_IMAGE:
+    service: site-deploy
+    check: oneshot
+  CMS_IMAGE:
+    service: cms
+    check: healthy
+    timeout: 180
+
+# Файлы секретов в папке стека. Содержимое — vault.yml (files.<имя>);
+# recreate — какие сервисы пересоздать, когда файл поменялся.
+secret_files:
+  backend.env:
+    required: true
+    recreate: [backend]
+  cms.env:
+    recreate: [cms]
+
+# Домены, которые бэкенд читает из своего env, должны совпадать с этими.
+env_checks:
+  file: backend.env
+  expect:
+    DOMAIN: app.citrusum.ru
+    SITE_DOMAIN: citrusum.ru
+    ADMIN_DOMAIN: admin.citrusum.ru
+
+# Старая папка, которую вёл CI: при первом запуске оттуда берутся
+# .images.env, backend.env и cms.env (если их нет в vault).
+migrate_from: /home/deploy/citrusum
+
+# Публичные ключи CI. Каждый может только запустить deploy.sh проекта.
+# Один ключ на организацию: секрет DEPLOY_SSH_KEY во всех репозиториях.
+ci_ssh_public_keys: []

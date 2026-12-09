@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Общий фронт {{ inventory_hostname }}: TLS и маршрутизация доменов по проектам.
+# Правила каждого проекта (SPA, /api, кэш, заголовки) — во внутреннем Caddy
+# проекта, сюда попадает только «домен → веб-контейнер проекта».
+{
+    email {{ front_acme_email }}
+    # acme_ca https://acme-staging-v02.api.letsencrypt.org/directory  # для отладки
+}
+
+# Маршруты проектов: sites/<проект>.caddy (роль project).
+import /etc/caddy/sites/*.caddy

@@ -1,0 +1,43 @@
+---
+# Проверка связи серверов проектов → edge после деплоя сервисов: с серверов в РФ
+# запрашиваем /healthz по IP с проверкой сертификата — так же, как
+# это делает бэкенд.
+#   ansible-playbook playbooks/check.yml
+- name: Доступ к edge с серверов проектов
+  hosts: apps
+  gather_facts: false
+  vars:
+    edge_vars: "{{ hostvars[groups['edge'][0]] }}"
+    edge_ip: "{{ edge_vars.ansible_host }}"
+    cert_local: "{{ playbook_dir }}/../../out/ai-service.cer"
+  tasks:
+    - name: Сертификат edge выгружен
+      ansible.builtin.stat:
+        path: "{{ cert_local }}"
+      delegate_to: localhost
+      register: check_cert
+
+    - name: Без сертификата проверять нечего
+      ansible.builtin.assert:
+        that: check_cert.stat.exists
+        fail_msg: "Нет {{ cert_local }}: сначала ansible-playbook playbooks/edge.yml"
+        quiet: true
+
+    - name: Положить сертификат во временный файл
+      ansible.builtin.copy:
+        src: "{{ cert_local }}"
+        dest: /tmp/edge-check.cer
+        mode: "0644"
+
+    - name: Ответ /healthz сервисов
+      ansible.builtin.uri:
+        url: "https://{{ edge_ip }}:{{ item.port }}/healthz"
+        ca_path: /tmp/edge-check.cer
+        validate_certs: true
+        timeout: 10
+      loop:
+        - { name: ai-service, port: 443, enabled: "{{ edge_vars.edge_ai_service_enabled | default(true) }}" }
+        - { name: notify-service, port: 8443, enabled: "{{ edge_vars.edge_notify_service_enabled | default(true) }}" }
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.enabled | bool

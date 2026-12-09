@@ -1,0 +1,136 @@
+# {{ ansible_managed }}
+# Стек Seonsai. Образы выставляет CI в .images.env (deploy.sh), всё
+# остальное — infra (projects/seonsai).
+name: seonsai
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  backend:
+    <<: *logging
+    image: ${BACKEND_IMAGE:-{{ project_cfg.registry }}/seonsai-backend:latest}
+    container_name: seonsai-backend
+    restart: unless-stopped
+    env_file: [./backend.env]
+    environment:
+      TZ: UTC
+    volumes:
+      - ./backend.env:/app/.env:ro
+    networks: [internal]
+
+  # Статика кабинета и админки: одноразовые контейнеры копируют сборку в
+  # тома, которые раздаёт Caddy.
+  cabinet-deploy:
+    image: ${CABINET_IMAGE:-busybox}
+    container_name: seonsai-cabinet-deploy
+    restart: "no"
+    volumes:
+      - cabinet_static:/srv
+    network_mode: none
+
+  admin-deploy:
+    image: ${ADMIN_IMAGE:-busybox}
+    container_name: seonsai-admin-deploy
+    restart: "no"
+    volumes:
+      - admin_static:/srv
+    network_mode: none
+
+  # --- Сайт и блог: WordPress ({{ project_cfg.site_domain }}) ----------------------
+  # Отдельная сеть site: WordPress и его база не видят бэкенд.
+  site-db:
+    <<: *logging
+    image: mariadb:11
+    container_name: seonsai-site-db
+    restart: unless-stopped
+    env_file: [./site-db.env]
+    volumes:
+      - site_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks: [site]
+
+  site-wp:
+    <<: *logging
+    # php-fpm с темой seonsai; ядро, тема и mu-плагины раскладываются из
+    # образа в том site_wp при каждом старте. Caddy читает тот же том.
+    image: ${SITE_WP_IMAGE:-{{ project_cfg.registry }}/seonsai-site-wp:latest}
+    container_name: seonsai-site-wp
+    restart: unless-stopped
+    depends_on:
+      site-db:
+        condition: service_healthy
+    env_file: [./site-wp.env]
+    environment: &site_wp_env
+      WORDPRESS_CONFIG_EXTRA: |
+        define('WP_HOME', 'https://{{ project_cfg.site_domain }}');
+        define('WP_SITEURL', 'https://{{ project_cfg.site_domain }}');
+        define('WP_ENVIRONMENT_TYPE', 'production');
+        define('FORCE_SSL_ADMIN', true);
+        define('DISALLOW_FILE_MODS', true);
+        define('AUTOMATIC_UPDATER_DISABLED', true);
+        define('WP_POST_REVISIONS', 10);
+        define('SEONSAI_YM_ID', getenv_docker('SEONSAI_YM_ID', ''));
+    volumes:
+      - site_wp:/var/www/html
+    networks: [site]
+
+  # wp-cli для разовых команд (профиль tools, сам не запускается):
+  #   docker compose --env-file .images.env run --rm site-wpcli wp plugin list
+  site-wpcli:
+    image: wordpress:cli-php8.3
+    profiles: [tools]
+    user: "33:33"
+    depends_on:
+      site-db:
+        condition: service_healthy
+    env_file: [./site-wp.env]
+    environment: *site_wp_env
+    volumes:
+      - site_wp:/var/www/html
+    networks: [site]
+
+  # Внутренний Caddy: http за общим фронтом, TLS у фронта.
+  caddy:
+    <<: *logging
+    image: {{ project_cfg.web.image | default('caddy:2-alpine') }}
+    container_name: seonsai-caddy
+    restart: unless-stopped
+    volumes:
+      # Папкой, а не файлом: после замены Caddyfile `caddy reload` видит новый.
+      - ./caddy:/etc/caddy:ro
+      - cabinet_static:/srv/cabinet:ro
+      - admin_static:/srv/admin:ro
+      - site_wp:/var/www/html:ro
+    networks:
+      internal: {}
+      site: {}
+      {{ front_network }}:
+        aliases: [{{ project_name }}-web]
+
+volumes:
+  cabinet_static:
+  admin_static:
+  site_wp:
+  site_db:
+
+networks:
+  internal:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: 1450
+  site:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: 1450
+  {{ front_network }}:
+    external: true
+    name: {{ front_network }}

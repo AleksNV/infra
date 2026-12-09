@@ -1,0 +1,49 @@
+# Проверки самого infra: OpenTofu, Ansible, workflow.
+name: lint
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tofu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+      - run: tofu -chdir=tofu/edge fmt -check -diff
+      - run: tofu -chdir=tofu/edge init -backend=false -input=false
+      - run: tofu -chdir=tofu/edge validate
+
+  ansible:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ansible
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ansible-core ansible-lint
+      - run: ansible-galaxy collection install -r requirements.yml -p .collections
+      # vault.yml зашифрован, а пароля у CI нет — синтаксис проверяем на шаблоне.
+      - run: |
+          for f in group_vars/*/vault.yml.example projects/*/vault.yml.example; do
+            cp "$f" "${f%.example}"
+          done
+      - run: for p in playbooks/*.yml; do ansible-playbook --syntax-check "$p"; done
+      - run: ansible-lint --offline playbooks/ roles/
+
+  actionlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color

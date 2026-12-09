@@ -1,0 +1,8 @@
+---
+- name: Зарубежный узел — общие сервисы ai-service и notify-service
+  hosts: edge
+  become: true
+  roles:
+    - common
+    - docker
+    - edge

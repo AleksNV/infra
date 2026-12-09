@@ -1,0 +1,25 @@
+---
+# Рег.ру. Работает в проде, поэтому всё, что может перезапустить сервер
+# или закрыть доступ, выключено.
+
+# SSH не трогаем, пока на сервер не входят по ключу: включение запретит
+# вход по паролю.
+common_ssh_manage: false
+common_ssh_permit_root_login: prohibit-password
+common_swap_mb: 0
+common_fail2ban: true
+# Docker уже стоит. daemon.json не трогаем: его правка перезапускает Docker
+# со всеми проектами.
+docker_manage_daemon_json: false
+
+# --- Фронт ------------------------------------------------------------------
+front_acme_email: admin@citrusum.com
+# Пока 80/443 держит citrusum-caddy, фронт не запускаем. Переключение —
+# docs/cutover-citrusum.md.
+front_active: false
+# Сертификаты Citrusum переезжают во фронт без перевыпуска.
+front_seed_caddy_data_from: citrusum_caddy_data
+
+# --- Проекты ------------------------------------------------------------------
+# Порядок переезда: [] → [citrusum] (переключение) → [citrusum, seonsai].
+host_projects: []

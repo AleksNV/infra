@@ -1,0 +1,198 @@
+---
+# Разворачивает один проект (include_role с project_name, см. playbooks/apps.yml).
+# Описание проекта целиком — в projects/<project_name>/:
+#   project.yml      домены, сервисы, проверки, файлы секретов, ключи CI;
+#   vault.yml        содержимое файлов секретов (зашифрован);
+#   compose.yaml.j2  стек проекта;
+#   Caddyfile.j2     внутренний Caddy проекта (http, за фронтом).
+# Переменные загружаются через set_fact, а не include_vars: так значения
+# одного проекта не протекают в следующий при обходе списка.
+
+- name: "Описание и секреты — {{ project_name }}"
+  ansible.builtin.set_fact:
+    project_cfg: "{{ lookup('ansible.builtin.file', _base ~ '/project.yml') | from_yaml }}"
+    project_secrets: >-
+      {{ (lookup('ansible.builtin.file', _base ~ '/vault.yml') | from_yaml)
+         if (_base ~ '/vault.yml') is file else {} }}
+    project_dir: "{{ project_apps_dir }}/{{ project_name }}"
+  vars:
+    _base: "{{ projects_dir }}/{{ project_name }}"
+  no_log: true
+
+- name: "Проверить описание — {{ project_name }}"
+  ansible.builtin.import_tasks: validate.yml
+
+- name: "Папки стека — {{ project_name }}"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0750"
+  loop:
+    - "{{ project_apps_dir }}"
+    - "{{ project_dir }}"
+    - "{{ project_dir }}/caddy"
+
+- name: "Deploy.sh — {{ project_name }}"
+  ansible.builtin.template:
+    src: deploy.sh.j2
+    dest: "{{ project_dir }}/deploy.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+# Переезд со старой схемы: образы и секреты, которые раньше писал CI,
+# забираем из прежней папки. Только если в новой их ещё нет.
+- name: "Перенести файлы из прежней папки — {{ project_name }}"
+  when: project_cfg.migrate_from | default('') | length > 0
+  ansible.builtin.shell: |
+    set -eu
+    for f in {{ (['.images.env'] + (project_cfg.secret_files | default({}) | list)) | map('quote') | join(' ') }}; do
+      src={{ project_cfg.migrate_from | quote }}/"$f"
+      dst={{ project_dir | quote }}/"$f"
+      if [ -f "$src" ] && [ ! -e "$dst" ]; then
+        install -o {{ deploy_user | quote }} -g {{ deploy_user | quote }} -m 600 "$src" "$dst"
+        echo "copied $f"
+      fi
+    done
+  args:
+    executable: /bin/bash
+  register: project_migrated
+  changed_when: "'copied' in project_migrated.stdout"
+
+- name: ".images.env (его ведёт CI, Ansible только создаёт файл) — {{ project_name }}"
+  ansible.builtin.copy:
+    dest: "{{ project_dir }}/.images.env"
+    content: ""
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+    force: false
+
+- name: "Файлы секретов из vault — {{ project_name }}"
+  ansible.builtin.copy:
+    dest: "{{ project_dir }}/{{ item.key }}"
+    content: "{{ project_secrets.files[item.key] | trim }}\n"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+  loop: "{{ project_cfg.secret_files | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: (project_secrets.files | default({}))[item.key] | default('') | trim | length > 0
+  register: project_secret_writes
+  no_log: true
+
+- name: "Какие файлы секретов есть на сервере — {{ project_name }}"
+  ansible.builtin.stat:
+    path: "{{ project_dir }}/{{ item.key }}"
+  loop: "{{ project_cfg.secret_files | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: project_secret_stat
+
+- name: "Обязательные файлы секретов на месте — {{ project_name }}"
+  ansible.builtin.assert:
+    that: item.stat.exists or ansible_check_mode or not (item.item.value.required | default(false))
+    fail_msg: >-
+      Нет {{ project_dir }}/{{ item.item.key }}: положите содержимое в
+      files['{{ item.item.key }}'] в projects/{{ project_name }}/vault.yml.
+    quiet: true
+  loop: "{{ project_secret_stat.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+
+- name: "Домены совпадают с env — {{ project_name }}"
+  ansible.builtin.include_tasks: env_checks.yml
+  when: project_cfg.env_checks is defined
+
+- name: "Внутренний Caddyfile — {{ project_name }}"
+  ansible.builtin.template:
+    src: "{{ projects_dir }}/{{ project_name }}/Caddyfile.j2"
+    dest: "{{ project_dir }}/caddy/Caddyfile"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+    validate: >-
+      docker run --rm --network none -v %s:/etc/caddy/Caddyfile:ro
+      {{ project_cfg.web.image | default(project_default_web_image) }}
+      caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  register: project_caddyfile
+
+- name: "Compose.yaml — {{ project_name }}"
+  ansible.builtin.template:
+    src: "{{ projects_dir }}/{{ project_name }}/compose.yaml.j2"
+    dest: "{{ project_dir }}/compose.yaml"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+  register: project_compose
+
+- name: "Compose.yaml читается — {{ project_name }}"
+  ansible.builtin.command: docker compose --env-file .images.env -f compose.yaml config -q
+  args:
+    chdir: "{{ project_dir }}"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: "Маршрут во фронте — {{ project_name }}"
+  ansible.builtin.template:
+    src: front-route.caddy.j2
+    dest: "{{ front_dir }}/caddy/sites/{{ project_name }}.caddy"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+  register: project_route
+
+- name: "Фронту нужно перечитать маршруты — {{ project_name }}"
+  ansible.builtin.set_fact:
+    project_front_reload: "{{ project_front_reload | default(false) or project_route is changed }}"
+
+# --- Применить -------------------------------------------------------------
+
+- name: "Запущен ли веб-контейнер — {{ project_name }}"
+  ansible.builtin.command: >-
+    docker compose --env-file .images.env -f compose.yaml
+    ps --status running -q {{ project_cfg.web.service }}
+  args:
+    chdir: "{{ project_dir }}"
+  become: true
+  become_user: "{{ deploy_user }}"
+  register: project_web_running
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: "Поднять стек — {{ project_name }}"
+  ansible.builtin.command: "{{ project_dir }}/deploy.sh"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: true
+  when: >-
+    not ansible_check_mode and (
+      project_compose.changed or project_migrated.changed | default(false)
+      or project_web_running.stdout | default('') | trim | length == 0)
+
+# env_file читается только при создании контейнера: после смены секретов
+# сервисы пересоздаём явно.
+- name: "Пересоздать сервисы после смены секретов — {{ project_name }}"
+  ansible.builtin.command:
+    argv: "{{ [project_dir ~ '/deploy.sh', '--recreate'] + _services }}"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: true
+  vars:
+    _services: >-
+      {{ project_secret_writes.results | default([])
+         | selectattr('changed', 'defined') | selectattr('changed')
+         | map(attribute='item.value.recreate') | map('default', []) | flatten | unique }}
+  when: not ansible_check_mode and _services | length > 0
+
+- name: "Перечитать внутренний Caddyfile — {{ project_name }}"
+  ansible.builtin.command: "{{ project_dir }}/deploy.sh --reload-web"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: true
+  when: not ansible_check_mode and project_caddyfile.changed

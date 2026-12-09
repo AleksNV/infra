@@ -1,0 +1,213 @@
+# {{ ansible_managed }}
+# Внутренний Caddy Seonsai. Принимает http от общего фронта (TLS там),
+# раскладывает запросы по бэкенду, статике и WordPress.
+{
+    # Сертификатами занимается фронт.
+    auto_https off
+    servers {
+        # Фронт и проект — в частных сетях docker. Без этого Caddy заменил бы
+        # X-Forwarded-For и X-Forwarded-Proto своими значениями: бэкенд видел
+        # бы IP фронта, а WordPress — http вместо https (петля редиректов
+        # из-за FORCE_SSL_ADMIN).
+        trusted_proxies static private_ranges
+        client_ip_headers X-Forwarded-For
+    }
+}
+
+# --- Сайт и блог: WordPress (php-fpm в контейнере site-wp) -----------------
+# Apex-домен. Файлы WordPress лежат в томе site_wp, смонтированном
+# сюда в /var/www/html по тому же пути, что и в php-fpm — так совпадают
+# SCRIPT_FILENAME и статика (тема, uploads) отдаётся Caddy напрямую.
+http://{{ project_cfg.site_domain }} {
+    encode zstd gzip
+
+    # Пароль приложения WordPress не должен попасть в журнал.
+    log {
+        output stdout
+        format filter {
+            wrap console
+            fields {
+                request>uri query {
+                    replace password REDACTED
+                }
+                request>headers>Authorization delete
+                request>headers>Cookie delete
+            }
+        }
+    }
+
+    root * /var/www/html
+
+    # Служебное и опасное не отдаём. XML-RPC не нужен: Seonsai публикует
+    # через REST API с паролем приложения.
+    @blocked {
+        path /xmlrpc.php /wp-config.php /wp-config-docker.php /wp-config-sample.php
+        path /readme.html /license.txt /wp-content/debug.log
+        path /wp-content/uploads/*.php /wp-content/uploads/**/*.php
+        path /.ht* /.git* /.env*
+    }
+    respond @blocked 404
+
+    # --- Cache policy -----------------------------------------------------
+    # Файлы темы и ядра подключаются с ?ver=… — кэшируем надолго.
+    @versioned {
+        path *.css *.js *.woff2 *.woff
+        query ver=*
+    }
+    header @versioned Cache-Control "public, max-age=31536000, immutable"
+
+    # Шрифты и картинки (в т.ч. uploads): 30 дней + фоновая ревалидация.
+    @assets path *.webp *.avif *.png *.jpg *.jpeg *.gif *.svg *.ico *.woff2 *.woff
+    header @assets Cache-Control "public, max-age=2592000, stale-while-revalidate=86400"
+
+    # Админка и вход не кэшируются и не индексируются.
+    @admin path /wp-admin/* /wp-login.php
+    header @admin X-Robots-Tag "noindex, nofollow"
+
+    php_fastcgi site-wp:9000
+    file_server
+
+    header {
+        Strict-Transport-Security "max-age=15768000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -X-Powered-By
+    }
+}
+
+# --- Admin SPA + backend API ----------------------------------------------
+# Отдельный поддомен. Статика —
+# из admin_static (его публикует контейнер admin-deploy).
+# API проксируется на тот же бекенд, поэтому запросы для браузера
+# same-origin и CORS не участвует (как и в кабинете).
+http://{{ project_cfg.admin_domain }} {
+    encode zstd gzip
+
+    log {
+        output stdout
+        format console
+    }
+
+    # Auth общий с кабинетом: /public/v1/auth/* и /api/v1/auth/*.
+    handle /api/* {
+        reverse_proxy backend:8081
+    }
+
+    handle /public/* {
+        reverse_proxy backend:8081
+    }
+
+    # Собственно админские эндпоинты — единый корень /admin.
+    handle /admin/* {
+        reverse_proxy backend:8081
+    }
+
+    handle {
+        root * /srv/admin
+        try_files {path} /index.html
+        file_server
+    }
+
+    header {
+        Strict-Transport-Security "max-age=15768000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Robots-Tag "noindex, nofollow"
+    }
+}
+
+# --- API -------------------------------------
+# Отдельный домен только под бэкенд, без статики: межсервисные вызовы
+# (notify-service с зарубежного узла пересылает сюда апдейты Telegram-бота)
+# и внешние интеграции. Пути без префикса /api: снаружи
+# https://api.seonsai.ru/v1/..., в бэкенд уходит /api/v1/... — маршруты
+# бэкенда те же. Кабинет и админка продолжают ходить в /api/* на своих
+# доменах (same-origin), этот блок их не меняет.
+http://{{ project_cfg.api_domain }} {
+    encode zstd gzip
+
+    # Те же правила журнала, что у кабинета: секреты из query не пишем.
+    log {
+        output stdout
+        format filter {
+            wrap console
+            fields {
+                request>uri query {
+                    replace password REDACTED
+                    replace state REDACTED
+                    replace code REDACTED
+                }
+            }
+        }
+    }
+
+    handle /v1/* {
+        rewrite * /api{uri}
+        reverse_proxy backend:8081
+    }
+
+    handle /public/* {
+        reverse_proxy backend:8081
+    }
+
+    handle {
+        respond 404
+    }
+
+    header {
+        Strict-Transport-Security "max-age=15768000"
+        X-Content-Type-Options "nosniff"
+        X-Robots-Tag "noindex, nofollow"
+    }
+}
+
+# --- Cabinet (SPA) + backend API ------------------------------------------
+# Кабинет (домен = DOMAIN в backend.env).
+http://{{ project_cfg.app_domain }} {
+    encode zstd gzip
+
+    # Возврат из WordPress (/public/v1/cms/authorize/callback) приносит пароль
+    # приложения в параметре password, возврат из Яндекса
+    # (/public/v1/webmaster/oauth/callback) — код подтверждения в code: в
+    # журнал они не пишутся.
+    log {
+        output stdout
+        format filter {
+            wrap console
+            fields {
+                request>uri query {
+                    replace password REDACTED
+                    replace state REDACTED
+                    replace code REDACTED
+                }
+            }
+        }
+    }
+
+    handle /api/* {
+        reverse_proxy backend:8081
+    }
+
+    handle /public/* {
+        reverse_proxy backend:8081
+    }
+
+    # Админка: API живёт под единым корнем /admin (см. server/internal/admin).
+    # Без этого блока запросы к /admin/* проваливаются в SPA-fallback кабинета
+    # и возвращают index.html вместо JSON.
+    handle /admin/* {
+        reverse_proxy backend:8081
+    }
+
+    handle {
+        root * /srv/cabinet
+        try_files {path} /index.html
+        file_server
+    }
+
+    header {
+        Strict-Transport-Security "max-age=15768000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}

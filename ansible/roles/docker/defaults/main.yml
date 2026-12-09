@@ -1,0 +1,14 @@
+---
+# Пакеты Ubuntu: работают и из РФ, без стороннего репозитория Docker.
+docker_packages:
+  - docker.io
+  - docker-compose-v2
+# Ротация логов контейнеров через daemon.json. Правка перезапускает Docker,
+# на работающем проде включайте осознанно.
+docker_manage_daemon_json: true
+docker_daemon_config:
+  log-driver: json-file
+  log-opts:
+    max-size: "10m"
+    max-file: "5"
+  live-restore: true

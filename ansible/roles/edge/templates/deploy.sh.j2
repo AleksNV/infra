@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+#
+# Деплой сервисов узла edge. Вызывают CI и Ansible:
+#   ./deploy.sh AI_SERVICE_IMAGE=ghcr.io/seonsai/ai-service:<sha>
+#       записать образ в .images.env, скачать и перезапустить сервис;
+#   ./deploy.sh
+#       поднять все сервисы, у которых в .images.env есть образ;
+#   ./deploy.sh --restart
+#       то же и перезапуск (после смены конфигов, сертификата, секретов).
+# После запуска ждёт /healthz каждого затронутого сервиса. Если новый образ
+# не поднялся, возвращает предыдущий из .images.env и завершается с ошибкой.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+IMAGES=.images.env
+REGISTRY='{{ image_registry }}'
+declare -A PORT=(
+{% if edge_ai_service_enabled %}
+  [ai-service]={{ edge_ai_port }}
+{% endif %}
+{% if edge_notify_service_enabled %}
+  [notify-service]={{ edge_notify_port }}
+{% endif %}
+)
+
+{% raw %}
+compose() { docker compose --env-file "$IMAGES" -f compose.yaml "$@"; }
+
+# AI_SERVICE_IMAGE → ai-service
+service_of() {
+  local v="${1%_IMAGE}"
+  v="${v,,}"
+  echo "${v//_/-}"
+}
+
+[[ -f "$IMAGES" ]] || install -m 600 /dev/null "$IMAGES"
+
+restart=0
+pull=0
+targets=()
+declare -A VAR_OF=()   # сервис → переменная образа, которую меняем
+declare -A PREV=()     # сервис → прежний образ (пусто — не было)
+
+set_image() {
+  { grep -v "^${1}=" "$IMAGES" || true; [[ -z "$2" ]] || echo "${1}=${2}"; } > "$IMAGES.new"
+  chmod 600 "$IMAGES.new"
+  mv "$IMAGES.new" "$IMAGES"
+}
+for arg in "$@"; do
+  case "$arg" in
+    --restart) restart=1 ;;
+    *=*)
+      var="${arg%%=*}"
+      img="${arg#*=}"
+      [[ "$var" =~ ^[A-Z][A-Z0-9_]*_IMAGE$ ]] || { echo "плохое имя переменной: $var" >&2; exit 2; }
+      [[ "$img" == "$REGISTRY/"* && "$img" =~ ^[a-z0-9./_-]+:[A-Za-z0-9._-]+$ ]] \
+        || { echo "образ не из $REGISTRY или без тега: $img" >&2; exit 2; }
+      svc="$(service_of "$var")"
+      [[ -n "${PORT[$svc]+x}" ]] || { echo "сервис $svc не включён на этом узле" >&2; exit 2; }
+      PREV[$svc]="$(grep "^${var}=" "$IMAGES" | tail -1 | cut -d= -f2- || true)"
+      VAR_OF[$svc]="$var"
+      set_image "$var" "$img"
+      targets+=("$svc")
+      pull=1
+      ;;
+    *) echo "неизвестный аргумент: $arg" >&2; exit 2 ;;
+  esac
+done
+
+if [[ ${#targets[@]} -eq 0 ]]; then
+  while IFS='=' read -r var img; do
+    [[ "$var" == *_IMAGE && -n "${img:-}" ]] || continue
+    svc="$(service_of "$var")"
+    if [[ -n "${PORT[$svc]+x}" ]]; then targets+=("$svc"); fi
+  done < "$IMAGES"
+fi
+
+if [[ ${#targets[@]} -eq 0 ]]; then
+  echo "в $IMAGES нет образов — запускать нечего (образы выкатывает CI)"
+  exit 0
+fi
+
+if (( pull )); then compose pull "${targets[@]}"; fi
+compose up -d --no-deps "${targets[@]}"
+if (( restart )); then compose restart "${targets[@]}"; fi
+
+for svc in "${targets[@]}"; do
+  port="${PORT[$svc]}"
+  for _ in $(seq 1 30); do
+    # -k: сертификат выписан на внешний IP, а проверяем по 127.0.0.1.
+    if curl -fsk --max-time 3 "https://127.0.0.1:${port}/healthz" >/dev/null; then
+      echo "$svc: ok"
+      continue 2
+    fi
+    sleep 2
+  done
+  echo "$svc: не ответил на /healthz за 60 с" >&2
+  compose logs --tail 100 "$svc" >&2 || true
+  if [[ -n "${VAR_OF[$svc]+x}" ]]; then
+    prev="${PREV[$svc]}"
+    set_image "${VAR_OF[$svc]}" "$prev"
+    if [[ -n "$prev" ]]; then
+      echo "$svc: откат на $prev" >&2
+      compose up -d --no-deps "$svc" || true
+    else
+      echo "$svc: предыдущего образа нет, сервис остановлен" >&2
+      compose stop "$svc" || true
+    fi
+  fi
+  exit 1
+done
+
+if (( pull )); then docker image prune -f >/dev/null; fi
+{% endraw %}

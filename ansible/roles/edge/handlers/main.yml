@@ -1,0 +1,8 @@
+---
+# Поднимает и перезапускает только сервисы, образы которых уже выкатил CI.
+# На свежем узле образов ещё нет, и скрипт ничего не делает.
+- name: Перезапустить сервисы edge
+  ansible.builtin.command: "{{ edge_dir }}/deploy.sh --restart"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: true

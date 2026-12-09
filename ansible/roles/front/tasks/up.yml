@@ -1,0 +1,29 @@
+---
+# Запуск и перезагрузка фронта. Вызывается из playbooks/apps.yml после
+# проектов: к этому моменту маршруты всех проектов уже лежат в caddy/sites.
+
+- name: Конфиг фронта целиком корректен
+  ansible.builtin.command: >-
+    docker run --rm --network none -v {{ front_dir }}/caddy:/etc/caddy:ro
+    {{ front_caddy_image }} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+  changed_when: false
+
+- name: Фронт запущен
+  ansible.builtin.command: docker compose -f compose.yaml up -d --remove-orphans
+  args:
+    chdir: "{{ front_dir }}"
+  become: true
+  become_user: "{{ deploy_user }}"
+  register: front_up
+  changed_when: "'Started' in front_up.stderr or 'Recreated' in front_up.stderr or 'Created' in front_up.stderr"
+
+- name: Перечитать маршруты
+  ansible.builtin.command: >-
+    docker compose -f compose.yaml exec -T caddy
+    caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+  args:
+    chdir: "{{ front_dir }}"
+  become: true
+  become_user: "{{ deploy_user }}"
+  changed_when: true
+  when: project_front_reload | default(false) | bool and not front_up.changed

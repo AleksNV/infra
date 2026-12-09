@@ -1,0 +1,64 @@
+# Seonsai. Репозитории: github.com/seonsai/{server,cabinet,admin,site-wp}.
+# Схема полей — README.md, раздел «Описание проекта».
+
+registry: ghcr.io/seonsai
+
+domains:
+  - seonsai.ru
+  - app.seonsai.ru
+  - admin.seonsai.ru
+  - api.seonsai.ru
+
+# Для шаблонов compose.yaml.j2 и Caddyfile.j2.
+site_domain: seonsai.ru
+app_domain: app.seonsai.ru
+admin_domain: admin.seonsai.ru
+api_domain: api.seonsai.ru
+
+web:
+  service: caddy
+  port: 80
+
+base_services:
+  - service: caddy
+  - service: site-db
+    check: healthy
+    timeout: 120
+
+images:
+  BACKEND_IMAGE:
+    service: backend
+    check: http
+    url: http://backend:8081/health
+  CABINET_IMAGE:
+    service: cabinet-deploy
+    check: oneshot
+  ADMIN_IMAGE:
+    service: admin-deploy
+    check: oneshot
+  SITE_WP_IMAGE:
+    service: site-wp
+    check: cmd
+    # entrypoint образа разложил ядро и тему, PHP грузит тему без ошибок.
+    cmd: php -l /var/www/html/wp-content/themes/seonsai/functions.php && test -f /var/www/html/wp-includes/version.php
+
+secret_files:
+  backend.env:
+    required: true
+    recreate: [backend]
+  site-db.env:
+    required: true
+    recreate: [site-db, site-wp]
+  site-wp.env:
+    required: true
+    recreate: [site-wp]
+
+env_checks:
+  file: backend.env
+  expect:
+    DOMAIN: app.seonsai.ru
+    ADMIN_DOMAIN: admin.seonsai.ru
+    SITE_DOMAIN: seonsai.ru
+    API_DOMAIN: api.seonsai.ru
+
+ci_ssh_public_keys: []

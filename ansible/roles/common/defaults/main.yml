@@ -1,0 +1,12 @@
+---
+common_packages:
+  - ca-certificates
+  - curl
+  - openssl
+  - unattended-upgrades
+# Управлять ли настройками SSH (вход только по ключу).
+common_ssh_manage: true
+# yes | no | prohibit-password
+common_ssh_permit_root_login: "no"
+common_swap_mb: 0
+common_fail2ban: true

@@ -1,0 +1,108 @@
+# {{ ansible_managed }}
+# Стек Citrusum. Образы выставляет CI в .images.env (deploy.sh), всё
+# остальное — infra (projects/citrusum). Имя проекта compose не менять:
+# на нём держатся тома (статика, uploads Strapi) и имена контейнеров.
+name: citrusum
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  backend:
+    <<: *logging
+    image: ${BACKEND_IMAGE:-{{ project_cfg.registry }}/citrusum-backend:latest}
+    container_name: citrusum-backend
+    restart: unless-stopped
+    env_file: [./backend.env]
+    environment:
+      TZ: UTC
+    volumes:
+      - ./backend.env:/app/.env:ro
+    networks: [internal]
+
+  # Статика: одноразовые контейнеры копируют сборку в тома, их раздаёт Caddy.
+  cabinet-deploy:
+    image: ${CABINET_IMAGE:-busybox}
+    container_name: citrusum-cabinet-deploy
+    restart: "no"
+    volumes:
+      - cabinet_static:/srv
+    network_mode: none
+
+  admin-deploy:
+    image: ${ADMIN_IMAGE:-busybox}
+    container_name: citrusum-admin-deploy
+    restart: "no"
+    volumes:
+      - admin_static:/srv
+    network_mode: none
+
+  site-deploy:
+    image: ${SITE_IMAGE:-busybox}
+    container_name: citrusum-site-deploy
+    restart: "no"
+    volumes:
+      - site_static:/srv
+    network_mode: none
+
+  # Strapi — CMS блога ({{ project_cfg.cms_domain }}).
+  cms:
+    <<: *logging
+    image: ${CMS_IMAGE:-busybox}
+    container_name: citrusum-cms
+    restart: unless-stopped
+    env_file:
+      - path: ./cms.env
+        required: false
+    environment:
+      TZ: UTC
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+    # Лимит, чтобы при утечке памяти OOM-killer убил Strapi, а не бэкенды.
+    mem_limit: 768m
+    # Том на весь public, а не на public/uploads: strapi transfer
+    # переименовывает uploads в uploads_backup_*.
+    volumes:
+      - cms_public:/opt/app/public
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:1337/_health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    networks: [internal]
+
+  # Внутренний Caddy: http за общим фронтом, TLS у фронта.
+  caddy:
+    <<: *logging
+    image: {{ project_cfg.web.image | default('caddy:2-alpine') }}
+    container_name: citrusum-caddy
+    restart: unless-stopped
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - cabinet_static:/srv/cabinet:ro
+      - site_static:/srv/site:ro
+      - admin_static:/srv/admin:ro
+    networks:
+      internal: {}
+      {{ front_network }}:
+        aliases: [{{ project_name }}-web]
+
+volumes:
+  cabinet_static:
+  site_static:
+  admin_static:
+  cms_public:
+
+networks:
+  internal:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: 1450
+  {{ front_network }}:
+    external: true
+    name: {{ front_network }}

@@ -1,0 +1,29 @@
+---
+- name: "Описание проекта корректно — {{ project_name }}"
+  ansible.builtin.assert:
+    that:
+      - project_name is match('^[a-z0-9][a-z0-9-]*$')
+      - project_cfg.registry is match('^[a-z0-9.-]+/[a-z0-9_-]+$')
+      - project_cfg.domains | default([]) | length > 0
+      - project_cfg.domains | reject('match', '^[a-z0-9.-]+\.[a-z]{2,}$') | list | length == 0
+      - project_cfg.web.service is defined
+      - project_cfg.images | default({}) | dict2items | rejectattr('key', 'match', '^[A-Z][A-Z0-9_]*_IMAGE$') | list | length == 0
+      - project_cfg.images | default({}) | dict2items | rejectattr('value.service', 'defined') | list | length == 0
+    fail_msg: >-
+      projects/{{ project_name }}/project.yml: нужны registry (ghcr.io/<org>),
+      domains, web.service и images вида <VAR>_IMAGE: {service: ...}.
+    quiet: true
+
+- name: "Домены не заняты другими проектами хоста — {{ project_name }}"
+  ansible.builtin.assert:
+    that: _others | intersect(project_cfg.domains) | length == 0
+    fail_msg: "Домены {{ _others | intersect(project_cfg.domains) }} уже есть у другого проекта на {{ inventory_hostname }}"
+    quiet: true
+  vars:
+    _paths: >-
+      {{ host_projects | reject('equalto', project_name)
+         | map('regex_replace', '^', projects_dir ~ '/')
+         | map('regex_replace', '$', '/project.yml') | list }}
+    _others: >-
+      {{ (query('ansible.builtin.file', *_paths) | map('from_yaml')
+          | map(attribute='domains') | flatten | list) if _paths else [] }}

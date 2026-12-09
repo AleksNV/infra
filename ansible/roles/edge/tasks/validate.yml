@@ -1,0 +1,52 @@
+---
+- name: IP узла задан
+  ansible.builtin.assert:
+    that: edge_public_ip is match('^(\d{1,3}\.){3}\d{1,3}$')
+    fail_msg: "edge_public_ip должен быть IPv4 (reserved IP из tofu output), сейчас: '{{ edge_public_ip }}'"
+    quiet: true
+
+- name: Токены ai-service — заданы, не шаблонные и не повторяются
+  ansible.builtin.assert:
+    that:
+      - _tokens | length > 0
+      - _tokens | select('match', '^[A-Za-z0-9_-]{32,}$') | list | length == _tokens | length
+      - _tokens | unique | length == _tokens | length
+    fail_msg: >-
+      У клиентов ai-service нужны токены не короче 32 символов из [A-Za-z0-9_-],
+      уникальные для всех клиентов (openssl rand -hex 32). Проверьте vault_ai_tokens.
+    quiet: true
+  vars:
+    _tokens: "{{ edge_ai_clients | map(attribute='tokens') | flatten }}"
+  no_log: true
+  when: edge_ai_service_enabled
+
+- name: Проекты notify-service — имена, токены и боты уникальны
+  ansible.builtin.assert:
+    that:
+      - edge_notify_projects | length > 0
+      - _names | unique | length == _names | length
+      - _api | select('match', '^[A-Za-z0-9_-]{32,}$') | list | length == _api | length
+      - _api | unique | length == _api | length
+      - _bots | unique | length == _bots | length
+      - _bots | select('match', '^\d+:[A-Za-z0-9_-]{30,}$') | list | length == _bots | length
+    fail_msg: >-
+      notify-service: имена проектов и API-токены должны быть уникальны (токены —
+      от 32 символов), у каждого проекта свой бот (токен вида 123456:ABC...).
+      Проверьте vault_notify.
+    quiet: true
+  vars:
+    _names: "{{ edge_notify_projects | map(attribute='name') | list }}"
+    _api: "{{ edge_notify_projects | map(attribute='api_tokens') | flatten }}"
+    _bots: "{{ edge_notify_projects | map(attribute='bot_token') | list }}"
+  no_log: true
+  when: edge_notify_service_enabled
+
+- name: Адреса callback — https
+  ansible.builtin.assert:
+    that: item.callback_url | default('') == '' or item.callback_url is match('^https://')
+    fail_msg: "{{ item.name }}: callback_url должен начинаться с https://"
+    quiet: true
+  loop: "{{ edge_notify_projects }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: edge_notify_service_enabled
