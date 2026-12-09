@@ -12,7 +12,7 @@
   `{{ front_network }}` с алиасом `<имя>-web`, без `ports`;
 - `Caddyfile.j2` — внутренний Caddy: адреса `http://<домен>`, в глобальных
   настройках `auto_https off` и `trusted_proxies static private_ranges`
-  (иначе бэкенд увидит IP фронта вместо клиента, а WordPress — http);
+  (иначе бэкенд увидит IP фронта вместо клиента, а PHP за ним — http вместо https);
 - `vault.yml` — содержимое файлов секретов (`files.<имя файла>`), зашифрованный.
 
 Тяжёлым сервисам — `mem_limit`, чтобы проекты не делили память вслепую.
@@ -52,7 +52,6 @@ ssh-keygen -t ed25519 -N '' -C <имя>-ci -f ~/.ssh/<имя>_ci
 | server | `seonsai-backend` | `BACKEND_IMAGE` |
 | cabinet | `seonsai-cabinet` | `CABINET_IMAGE` |
 | admin | `seonsai-admin` | `ADMIN_IMAGE` |
-| site-wp | `seonsai-site-wp` | `SITE_WP_IMAGE` |
 
 ## 5. Включить
 

@@ -19,10 +19,10 @@ docker_manage_daemon_json: false
 front_acme_email: admin@citrusum.com
 # Пока 80/443 держит citrusum-caddy, фронт не запускаем. Переключение —
 # docs/cutover-citrusum.md.
-front_active: false
+front_active: true
 # Сертификаты Citrusum переезжают во фронт без перевыпуска.
 front_seed_caddy_data_from: citrusum_caddy_data
 
 # --- Проекты ------------------------------------------------------------------
 # Порядок переезда: [] → [citrusum] (переключение) → [citrusum, seonsai].
-host_projects: []
+host_projects: [citrusum]

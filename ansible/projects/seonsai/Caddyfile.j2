@@ -1,78 +1,22 @@
 # {{ ansible_managed }}
 # Внутренний Caddy Seonsai. Принимает http от общего фронта (TLS там),
-# раскладывает запросы по бэкенду, статике и WordPress.
+# раскладывает запросы по бэкенду и статике.
 {
     # Сертификатами занимается фронт.
     auto_https off
     servers {
         # Фронт и проект — в частных сетях docker. Без этого Caddy заменил бы
-        # X-Forwarded-For и X-Forwarded-Proto своими значениями: бэкенд видел
-        # бы IP фронта, а WordPress — http вместо https (петля редиректов
-        # из-за FORCE_SSL_ADMIN).
+        # X-Forwarded-For и X-Forwarded-Proto своими значениями, и бэкенд
+        # видел бы IP фронта вместо клиента.
         trusted_proxies static private_ranges
         client_ip_headers X-Forwarded-For
     }
 }
 
-# --- Сайт и блог: WordPress (php-fpm в контейнере site-wp) -----------------
-# Apex-домен. Файлы WordPress лежат в томе site_wp, смонтированном
-# сюда в /var/www/html по тому же пути, что и в php-fpm — так совпадают
-# SCRIPT_FILENAME и статика (тема, uploads) отдаётся Caddy напрямую.
-http://{{ project_cfg.site_domain }} {
-    encode zstd gzip
-
-    # Пароль приложения WordPress не должен попасть в журнал.
-    log {
-        output stdout
-        format filter {
-            wrap console
-            fields {
-                request>uri query {
-                    replace password REDACTED
-                }
-                request>headers>Authorization delete
-                request>headers>Cookie delete
-            }
-        }
-    }
-
-    root * /var/www/html
-
-    # Служебное и опасное не отдаём. XML-RPC не нужен: Seonsai публикует
-    # через REST API с паролем приложения.
-    @blocked {
-        path /xmlrpc.php /wp-config.php /wp-config-docker.php /wp-config-sample.php
-        path /readme.html /license.txt /wp-content/debug.log
-        path /wp-content/uploads/*.php /wp-content/uploads/**/*.php
-        path /.ht* /.git* /.env*
-    }
-    respond @blocked 404
-
-    # --- Cache policy -----------------------------------------------------
-    # Файлы темы и ядра подключаются с ?ver=… — кэшируем надолго.
-    @versioned {
-        path *.css *.js *.woff2 *.woff
-        query ver=*
-    }
-    header @versioned Cache-Control "public, max-age=31536000, immutable"
-
-    # Шрифты и картинки (в т.ч. uploads): 30 дней + фоновая ревалидация.
-    @assets path *.webp *.avif *.png *.jpg *.jpeg *.gif *.svg *.ico *.woff2 *.woff
-    header @assets Cache-Control "public, max-age=2592000, stale-while-revalidate=86400"
-
-    # Админка и вход не кэшируются и не индексируются.
-    @admin path /wp-admin/* /wp-login.php
-    header @admin X-Robots-Tag "noindex, nofollow"
-
-    php_fastcgi site-wp:9000
-    file_server
-
-    header {
-        Strict-Transport-Security "max-age=15768000"
-        X-Content-Type-Options "nosniff"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        -X-Powered-By
-    }
+# --- Сайт ---------------------------------------------------------------------
+# Сайта пока нет: seonsai.ru и www временно (302) ведут в кабинет.
+http://{{ project_cfg.site_domain }}, http://www.{{ project_cfg.site_domain }} {
+    redir https://{{ project_cfg.app_domain }}{uri} 302
 }
 
 # --- Admin SPA + backend API ----------------------------------------------

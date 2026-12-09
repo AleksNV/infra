@@ -26,7 +26,7 @@
    своего проекта. Больше ничего о проектах не знает.
 3. **Проекты** (`ansible/projects/<имя>/`, общая роль `project`): у каждого
    свой изолированный стек в `~deploy/apps/<имя>/`. Правила проекта (SPA,
-   `/api`, кэш, WordPress) — во внутреннем Caddy проекта.
+   `/api`, кэш) — во внутреннем Caddy проекта.
 
 Общие сервисы на зарубежном узле — [docs/edge.md](docs/edge.md).
 
@@ -127,7 +127,6 @@ job. compose, Caddyfile и env CI не трогает — их ведёт это
 | Поменять Caddyfile или compose проекта | `projects/<проект>/*.j2` → `--check --diff` → применить |
 | Новый домен проекта | `domains` в `project.yml` (+ блок в `Caddyfile.j2`) → применить: фронт выпустит сертификат |
 | Откатить сервис | `ssh root@<сервер> 'sudo -u deploy ~deploy/apps/<проект>/deploy.sh BACKEND_IMAGE=<прежний образ>'` или перезапустить старый job в Actions |
-| wp-cli Seonsai | `ssh root@<сервер> 'cd ~deploy/apps/seonsai && sudo -u deploy docker compose --env-file .images.env run --rm site-wpcli wp <команда>'` |
 | Ротация ключа CI проекта | новый ключ в `ci_ssh_public_keys` → применить → секрет `DEPLOY_SSH_KEY` в репозиториях → убрать старый ключ |
 
 ## Заметки
@@ -138,6 +137,6 @@ job. compose, Caddyfile и env CI не трогает — их ведёт это
   не настроен ролью (`common_ssh_manage: false` в `host_vars/ru-1.yml`),
   вход по паролю остаётся. Ansible удобнее пускать по ключу:
   `ssh-copy-id root@<сервер>`.
-- Бэкапы: Postgres — на стороне Рег.облака. MariaDB сайта Seonsai в
-  Docker пока без бэкапа — роль `backup` следующей задачей.
+- Бэкапы: Postgres — на стороне Рег.облака. Баз в Docker на сервере
+  нет; появятся — нужна роль `backup`.
 - Citrusum в США (`deploy-usa.yml` репозитория server) сюда не входит.

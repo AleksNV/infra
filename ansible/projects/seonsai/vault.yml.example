@@ -80,19 +80,3 @@ files:
     NOTIFICATION_GATEWAY_API_TOKEN=<vault_notify.seonsai.api_tokens[0]>
     NOTIFICATION_GATEWAY_CALLBACK_TOKEN=<vault_notify.seonsai.callback_token>
     TELEGRAM_BOT_USERNAME=
-
-  # База WordPress: пароли — openssl rand -hex 24 (разные).
-  site-db.env: |
-    MARIADB_DATABASE=wordpress
-    MARIADB_USER=wordpress
-    MARIADB_PASSWORD=<48 hex>
-    MARIADB_ROOT_PASSWORD=<48 hex>
-
-  # WORDPRESS_DB_PASSWORD = MARIADB_PASSWORD выше. SEONSAI_YM_ID — ID счётчика
-  # Яндекс Метрики сайта, пусто — без счётчика.
-  site-wp.env: |
-    WORDPRESS_DB_HOST=site-db
-    WORDPRESS_DB_NAME=wordpress
-    WORDPRESS_DB_USER=wordpress
-    WORDPRESS_DB_PASSWORD=<48 hex>
-    SEONSAI_YM_ID=

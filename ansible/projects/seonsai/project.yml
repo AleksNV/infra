@@ -1,4 +1,5 @@
-# Seonsai. Репозитории: github.com/seonsai/{server,cabinet,admin,site-wp}.
+# Seonsai. Репозитории: github.com/seonsai/{server,cabinet,admin}.
+# Сайт seonsai.ru появится позже (статика, как у Citrusum).
 # Схема полей — README.md, раздел «Описание проекта».
 
 registry: ghcr.io/seonsai
@@ -8,8 +9,10 @@ domains:
   - app.seonsai.ru
   - admin.seonsai.ru
   - api.seonsai.ru
+  - www.seonsai.ru
 
-# Для шаблонов compose.yaml.j2 и Caddyfile.j2.
+# Для шаблонов compose.yaml.j2 и Caddyfile.j2. Сайта пока нет:
+# seonsai.ru и www временно ведут в кабинет (Caddyfile.j2).
 site_domain: seonsai.ru
 app_domain: app.seonsai.ru
 admin_domain: admin.seonsai.ru
@@ -21,9 +24,6 @@ web:
 
 base_services:
   - service: caddy
-  - service: site-db
-    check: healthy
-    timeout: 120
 
 images:
   BACKEND_IMAGE:
@@ -36,22 +36,11 @@ images:
   ADMIN_IMAGE:
     service: admin-deploy
     check: oneshot
-  SITE_WP_IMAGE:
-    service: site-wp
-    check: cmd
-    # entrypoint образа разложил ядро и тему, PHP грузит тему без ошибок.
-    cmd: php -l /var/www/html/wp-content/themes/seonsai/functions.php && test -f /var/www/html/wp-includes/version.php
 
 secret_files:
   backend.env:
     required: true
     recreate: [backend]
-  site-db.env:
-    required: true
-    recreate: [site-db, site-wp]
-  site-wp.env:
-    required: true
-    recreate: [site-wp]
 
 env_checks:
   file: backend.env
@@ -61,4 +50,7 @@ env_checks:
     SITE_DOMAIN: seonsai.ru
     API_DOMAIN: api.seonsai.ru
 
-ci_ssh_public_keys: []
+# Публичные ключи CI. Каждый может только запустить deploy.sh проекта.
+# Один ключ на организацию: секрет DEPLOY_SSH_KEY во всех репозиториях.
+ci_ssh_public_keys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILe3L09lCk3XKVxlSmjqads34fNJv1J2GQ7S+uOgbDCG seonsai-apps-ci
