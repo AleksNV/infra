@@ -69,4 +69,5 @@ migrate_from: /home/deploy/citrusum
 
 # Публичные ключи CI. Каждый может только запустить deploy.sh проекта.
 # Один ключ на организацию: секрет DEPLOY_SSH_KEY во всех репозиториях.
-ci_ssh_public_keys: []
+ci_ssh_public_keys:
+  - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFxDIxvqUq7xQALDeeo+GTPsiULE5490SnAUbHZQIp5A citrusum-ci
