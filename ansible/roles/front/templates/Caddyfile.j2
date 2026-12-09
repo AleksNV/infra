@@ -4,6 +4,11 @@
 # проекта, сюда попадает только «домен → веб-контейнер проекта».
 {
     email {{ front_acme_email }}
+    # Без HTTP/3 (QUIC по UDP), как было до общего фронта: через VPN и
+    # часть провайдеров UDP теряется, и браузер зависает на запросах.
+    servers {
+        protocols h1 h2
+    }
     # acme_ca https://acme-staging-v02.api.letsencrypt.org/directory  # для отладки
 }
 

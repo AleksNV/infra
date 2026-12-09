@@ -10,7 +10,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      - "443:443/udp"
     volumes:
       # Папкой, а не файлом: после замены файлов `caddy reload` видит новые.
       - ./caddy:/etc/caddy:ro
