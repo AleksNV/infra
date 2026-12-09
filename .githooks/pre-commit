@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Не дать закоммитить секреты открытым текстом: vault.yml и
+# ansible/projects/*/secrets/* (кроме *.example) должны быть зашифрованы
+# ansible-vault. Включить один раз: git config core.hooksPath .githooks
+set -euo pipefail
+bad=0
+while IFS= read -r f; do
+  case "$f" in
+    *.example) continue ;;
+    */vault.yml|ansible/projects/*/secrets/*) ;;
+    *) continue ;;
+  esac
+  if [[ "$(git show ":$f" | head -c 14)" != '$ANSIBLE_VAULT' ]]; then
+    echo "pre-commit: $f не зашифрован — ansible-vault encrypt $f" >&2
+    bad=1
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACM)
+exit "$bad"

@@ -2,7 +2,7 @@
 # Разворачивает один проект (include_role с project_name, см. playbooks/apps.yml).
 # Описание проекта целиком — в projects/<project_name>/:
 #   project.yml      домены, сервисы, проверки, файлы секретов, ключи CI;
-#   vault.yml        содержимое файлов секретов (зашифрован);
+#   secrets/<имя>    файлы секретов (backend.env, ...), каждый зашифрован;
 #   compose.yaml.j2  стек проекта;
 #   Caddyfile.j2     внутренний Caddy проекта (http, за фронтом).
 # Переменные загружаются через set_fact, а не include_vars: так значения
@@ -70,17 +70,36 @@
     mode: "0600"
     force: false
 
-- name: "Файлы секретов из vault — {{ project_name }}"
+# Содержимое файла секрета: projects/<проект>/secrets/<имя> (зашифрован
+# ansible-vault целиком) или, по-старому, files.<имя> в vault.yml.
+- name: "Файлы секретов зашифрованы — {{ project_name }}"
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.pipe', 'head -c 14 ' ~ (_path | quote)) == '$ANSIBLE_VAULT'
+    fail_msg: >-
+      {{ _path }} не зашифрован. Зашифруйте и не коммитьте открытым:
+      ansible-vault encrypt {{ _path }}
+    quiet: true
+  loop: "{{ project_cfg.secret_files | default({}) | list }}"
+  vars:
+    _path: "{{ projects_dir }}/{{ project_name }}/secrets/{{ item }}"
+  when: _path is file
+
+- name: "Файлы секретов — {{ project_name }}"
   ansible.builtin.copy:
     dest: "{{ project_dir }}/{{ item.key }}"
-    content: "{{ project_secrets.files[item.key] | trim }}\n"
+    content: "{{ _content | trim }}\n"
     owner: "{{ deploy_user }}"
     group: "{{ deploy_user }}"
     mode: "0600"
   loop: "{{ project_cfg.secret_files | default({}) | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
-  when: (project_secrets.files | default({}))[item.key] | default('') | trim | length > 0
+  vars:
+    _path: "{{ projects_dir }}/{{ project_name }}/secrets/{{ item.key }}"
+    _content: >-
+      {{ lookup('ansible.builtin.file', _path) if _path is file
+         else ((project_secrets.files | default({}))[item.key] | default('')) }}
+  when: _content | trim | length > 0
   register: project_secret_writes
   no_log: true
 
@@ -96,8 +115,8 @@
   ansible.builtin.assert:
     that: item.stat.exists or ansible_check_mode or not (item.item.value.required | default(false))
     fail_msg: >-
-      Нет {{ project_dir }}/{{ item.item.key }}: положите содержимое в
-      files['{{ item.item.key }}'] в projects/{{ project_name }}/vault.yml.
+      Нет {{ project_dir }}/{{ item.item.key }}: создайте
+      projects/{{ project_name }}/secrets/{{ item.item.key }} (ansible-vault create).
     quiet: true
   loop: "{{ project_secret_stat.results }}"
   loop_control:

@@ -25,4 +25,4 @@ front_seed_caddy_data_from: citrusum_caddy_data
 
 # --- Проекты ------------------------------------------------------------------
 # Порядок переезда: [] → [citrusum] (переключение) → [citrusum, seonsai].
-host_projects: [citrusum]
+host_projects: [citrusum, seonsai]

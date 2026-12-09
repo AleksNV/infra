@@ -15,6 +15,8 @@ cd "$(dirname "$(readlink -f "$0")")"
 
 IMAGES=.images.env
 REGISTRY='{{ image_registry }}'
+# Сколько образов каждого сервиса держать на узле (для отката).
+KEEP={{ edge_keep_images | int }}
 declare -A PORT=(
 {% if edge_ai_service_enabled %}
   [ai-service]={{ edge_ai_port }}
@@ -81,7 +83,12 @@ if [[ ${#targets[@]} -eq 0 ]]; then
   exit 0
 fi
 
-if (( pull )); then compose pull "${targets[@]}"; fi
+# Образ не скачался (нет доступа, кончилось место) — запущенное не трогаем.
+if (( pull )) && ! compose pull "${targets[@]}"; then
+  for svc in "${!VAR_OF[@]}"; do set_image "${VAR_OF[$svc]}" "${PREV[$svc]}"; done
+  echo "образ не скачан, сервисы не перезапускались" >&2
+  exit 1
+fi
 compose up -d --no-deps "${targets[@]}"
 if (( restart )); then compose restart "${targets[@]}"; fi
 
@@ -111,5 +118,20 @@ for svc in "${targets[@]}"; do
   exit 1
 done
 
-if (( pull )); then docker image prune -f >/dev/null; fi
+# Старые образы: по каждому сервису оставляем KEEP самых новых, остальные
+# удаляем, если ни один контейнер их не использует.
+cleanup_images() {
+  local used img
+  docker image prune -f >/dev/null || true
+  used="$(docker ps -a --format '{{.Image}}' | sort -u)"
+  docker images --format '{{.Repository}} {{.Tag}} {{.CreatedAt}}' \
+    | awk -v r="$REGISTRY/" 'index($1, r) == 1 && $2 != "<none>"' \
+    | sort -k1,1 -k3,4r \
+    | awk -v k="$KEEP" '{ if (++n[$1] > k) print $1 ":" $2 }' \
+    | while read -r img; do
+        grep -qxF "$img" <<< "$used" || docker rmi "$img" >/dev/null 2>&1 || true
+      done
+}
+
+if (( pull )); then cleanup_images; fi
 {% endraw %}

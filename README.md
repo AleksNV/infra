@@ -49,7 +49,7 @@ ansible/
     edge                   ai-service и notify-service
   projects/<имя>/
     project.yml            домены, сервисы, проверки, секреты, ключи CI
-    vault.yml(.example)    содержимое файлов секретов
+    secrets/<файл>         файлы секретов (backend.env, …), каждый зашифрован
     compose.yaml.j2        стек проекта
     Caddyfile.j2           внутренний Caddy (http за фронтом)
 ci/project-deploy.yml      шаблон workflow для репозиториев проектов
@@ -66,7 +66,8 @@ docs/                      ранбуки
   привязан к `project-deploy <проект>`: ключ может только запустить
   `deploy.sh` своего проекта с образом из своего реестра. Это важно:
   пользователь в группе docker фактически root.
-- **Секреты.** У каждого проекта свой `vault.yml`.
+- **Секреты.** У каждого проекта свои файлы в `secrets/`, каждый
+  зашифрован ansible-vault целиком.
 - **Память.** Тяжёлым сервисам — `mem_limit` в compose проекта.
 - **Очередь.** `deploy.sh` всех проектов сервера выполняются по одному
   (`~/apps/.deploy.lock`): `docker image prune` одного деплоя иначе
@@ -81,7 +82,7 @@ docs/                      ранбуки
 | `web` | внутренний Caddy: `service` (сервис compose), `port` (80) |
 | `base_services` | всегда запущены, образ не из CI (Caddy, база сайта) |
 | `images` | `<VAR>_IMAGE` → `service` и проверка после запуска |
-| `secret_files` | файлы секретов в папке стека: `required`, `recreate` (что пересоздать при смене) |
+| `secret_files` | файлы секретов: содержимое — `secrets/<имя>`; `required`, `recreate` (что пересоздать при смене) |
 | `env_checks` | значения, которые должны совпадать в env проекта (домены в `backend.env`) |
 | `migrate_from` | старая папка стека: оттуда при первом запуске берутся `.images.env` и секреты |
 | `ci_ssh_public_keys` | публичные ключи CI проекта |
@@ -108,6 +109,23 @@ echo "$GITHUB_TOKEN" | ssh deploy@<сервер> deploy GHCR_USER=<actor> BACKEN
 сервис и проверяет его. Не поднялся — возвращает прежний образ и роняет
 job. compose, Caddyfile и env CI не трогает — их ведёт этот репозиторий.
 
+## Секреты
+
+Каждый файл секретов проекта — отдельный файл в `projects/<проект>/secrets/`,
+зашифрованный ansible-vault целиком. Редактор открывает его как обычный
+`.env`, с подсветкой:
+
+```bash
+export EDITOR="code --wait"
+ansible-vault create projects/seonsai/secrets/backend.env   # новый
+ansible-vault edit projects/seonsai/secrets/backend.env     # правки
+```
+
+Шаблоны — рядом, `*.example`. Защита от коммита открытым текстом —
+хук `.githooks/pre-commit`, включается один раз:
+`git config core.hooksPath .githooks`. Роль `project` тоже не применит
+незашифрованный файл.
+
 ## Что нужно
 
 - Ansible ≥ 2.15 (`brew install ansible`), коллекции:
@@ -123,7 +141,7 @@ job. compose, Caddyfile и env CI не трогает — их ведёт это
 | Посмотреть изменения | `ansible-playbook playbooks/apps.yml --check --diff` |
 | Применить | `ansible-playbook playbooks/apps.yml` |
 | Только проекты (без базы и фронта) | `... apps.yml --tags projects` |
-| Поменять секрет проекта | `ansible-vault edit projects/<проект>/vault.yml` → `apps.yml --tags projects` (сервисы из `recreate` пересоздадутся) |
+| Поменять секрет проекта | `ansible-vault edit projects/<проект>/secrets/backend.env` → `apps.yml --tags projects` (сервисы из `recreate` пересоздадутся) |
 | Поменять Caddyfile или compose проекта | `projects/<проект>/*.j2` → `--check --diff` → применить |
 | Новый домен проекта | `domains` в `project.yml` (+ блок в `Caddyfile.j2`) → применить: фронт выпустит сертификат |
 | Откатить сервис | `ssh root@<сервер> 'sudo -u deploy ~deploy/apps/<проект>/deploy.sh BACKEND_IMAGE=<прежний образ>'` или перезапустить старый job в Actions |

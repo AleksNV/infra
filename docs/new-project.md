@@ -13,7 +13,8 @@
 - `Caddyfile.j2` — внутренний Caddy: адреса `http://<домен>`, в глобальных
   настройках `auto_https off` и `trusted_proxies static private_ranges`
   (иначе бэкенд увидит IP фронта вместо клиента, а PHP за ним — http вместо https);
-- `vault.yml` — содержимое файлов секретов (`files.<имя файла>`), зашифрованный.
+- `secrets/<имя файла>` — файлы секретов (`backend.env`, …), каждый зашифрован
+  ansible-vault (`ansible-vault create`), шаблоны — `*.example`.
 
 Тяжёлым сервисам — `mem_limit`, чтобы проекты не делили память вслепую.
 

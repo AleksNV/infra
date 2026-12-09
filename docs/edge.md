@@ -119,7 +119,7 @@ mv group_vars/edge/vault.yml.new group_vars/edge/vault.yml
 1. Скопируйте `out/ai-service.cer` в `server/deploy/certs/ai-service.cer`
    репозитория проекта (Seonsai) и закоммитьте: его Dockerfile добавляет всё
    из `deploy/certs` в доверенные.
-2. В `files['backend.env']` проекта (`ansible/projects/<проект>/vault.yml`):
+2. В `backend.env` проекта (`ansible-vault edit ansible/projects/<проект>/secrets/backend.env`):
 
    ```
    OPENAI_BASE_URL=https://<IP>/openai/v1

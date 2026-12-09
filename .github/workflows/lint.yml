@@ -33,7 +33,7 @@ jobs:
       - run: ansible-galaxy collection install -r requirements.yml -p .collections
       # vault.yml зашифрован, а пароля у CI нет — синтаксис проверяем на шаблоне.
       - run: |
-          for f in group_vars/*/vault.yml.example projects/*/vault.yml.example; do
+          for f in group_vars/*/vault.yml.example; do
             cp "$f" "${f%.example}"
           done
       - run: for p in playbooks/*.yml; do ansible-playbook --syntax-check "$p"; done

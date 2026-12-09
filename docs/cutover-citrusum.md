@@ -123,7 +123,7 @@ curl -sS https://app.citrusum.ru/api/v1/health   # или любой откры�
 1. Смержить ветки CI, запустить `deploy` в server вручную (workflow_dispatch)
    и убедиться, что деплой проходит.
 2. Через неделю без проблем:
-   - перенести `backend.env` и `cms.env` в `projects/citrusum/vault.yml`
+   - перенести `backend.env` и `cms.env` в `projects/citrusum/secrets/` (`ansible-vault create`)
      (`ssh root@89.108.81.66 cat /home/deploy/apps/citrusum/backend.env`) и
      убрать `migrate_from` из `project.yml`;
    - удалить старую папку `~deploy/citrusum` и том `citrusum_caddy_data`;

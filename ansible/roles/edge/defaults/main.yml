@@ -42,3 +42,6 @@ edge_notify_defaults:
     per_chat: 1
 
 edge_log_level: info
+
+# Сколько образов каждого сервиса держать на узле (для отката).
+edge_keep_images: 3
