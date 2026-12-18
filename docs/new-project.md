@@ -53,6 +53,7 @@ ssh-keygen -t ed25519 -N '' -C <имя>-ci -f ~/.ssh/<имя>_ci
 | server | `seonsai-backend` | `BACKEND_IMAGE` |
 | cabinet | `seonsai-cabinet` | `CABINET_IMAGE` |
 | admin | `seonsai-admin` | `ADMIN_IMAGE` |
+| site | `seonsai-site` | `SITE_IMAGE` |
 
 ## 5. Включить
 

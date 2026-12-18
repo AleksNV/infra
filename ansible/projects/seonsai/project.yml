@@ -1,5 +1,5 @@
-# Seonsai. Репозитории: github.com/seonsai/{server,cabinet,admin}.
-# Сайт seonsai.ru появится позже (статика, как у Citrusum).
+# Seonsai. Репозитории: github.com/seonsai/{server,cabinet,admin,site}.
+# Сайт seonsai.ru — статический экспорт Next.js (как у Citrusum).
 # Схема полей — README.md, раздел «Описание проекта».
 
 registry: ghcr.io/seonsai
@@ -10,13 +10,20 @@ domains:
   - admin.seonsai.ru
   - api.seonsai.ru
   - www.seonsai.ru
+  - cdn.seonsai.ru
 
-# Для шаблонов compose.yaml.j2 и Caddyfile.j2. Сайта пока нет:
-# seonsai.ru и www временно ведут в кабинет (Caddyfile.j2).
+# Для шаблонов compose.yaml.j2 и Caddyfile.j2. www.seonsai.ru → seonsai.ru (301).
 site_domain: seonsai.ru
 app_domain: app.seonsai.ru
 admin_domain: admin.seonsai.ru
 api_domain: api.seonsai.ru
+# Картинки статей: cdn.seonsai.ru/prod/... → хранилище Рег.облака. Браузер
+# ходит только на наш сервер (работает и через VPN), а наружу открыт
+# только префикс prod/. В backend.env: S3_PUBLIC_BASE_URL=https://cdn.seonsai.ru
+cdn_domain: cdn.seonsai.ru
+cdn_upstream: https://s3.regru.cloud
+cdn_bucket: seonsai
+cdn_prefix: prod
 
 web:
   service: caddy
@@ -35,6 +42,9 @@ images:
     check: oneshot
   ADMIN_IMAGE:
     service: admin-deploy
+    check: oneshot
+  SITE_IMAGE:
+    service: site-deploy
     check: oneshot
 
 secret_files:

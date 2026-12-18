@@ -1,6 +1,6 @@
 # {{ ansible_managed }}
 # Стек Seonsai. Образы выставляет CI в .images.env (deploy.sh), всё
-# остальное — infra (projects/seonsai). Сайта (seonsai.ru) пока нет.
+# остальное — infra (projects/seonsai).
 name: seonsai
 
 x-logging: &logging
@@ -26,8 +26,16 @@ services:
       - ./backend.env:/app/.env:ro
     networks: [internal]
 
-  # Статика кабинета и админки: одноразовые контейнеры копируют сборку в
-  # тома, которые раздаёт Caddy.
+  # Статика сайта, кабинета и админки: одноразовые контейнеры копируют
+  # сборку в тома, которые раздаёт Caddy.
+  site-deploy:
+    image: ${SITE_IMAGE:-busybox}
+    container_name: seonsai-site-deploy
+    restart: "no"
+    volumes:
+      - site_static:/srv
+    network_mode: none
+
   cabinet-deploy:
     image: ${CABINET_IMAGE:-busybox}
     container_name: seonsai-cabinet-deploy
@@ -53,6 +61,7 @@ services:
     volumes:
       # Папкой, а не файлом: после замены Caddyfile `caddy reload` видит новый.
       - ./caddy:/etc/caddy:ro
+      - site_static:/srv/site:ro
       - cabinet_static:/srv/cabinet:ro
       - admin_static:/srv/admin:ro
     networks:
@@ -61,6 +70,7 @@ services:
         aliases: [{{ project_name }}-web]
 
 volumes:
+  site_static:
   cabinet_static:
   admin_static:
 

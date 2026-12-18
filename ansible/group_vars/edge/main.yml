@@ -45,12 +45,12 @@ edge_ai_provider_env:
 
 # Один бот — один проект. callback_url пустой — проект только отправляет.
 edge_notify_projects:
-  # Seonsai — включить, когда будет бот и модуль notification в бэкенде.
-  # - name: seonsai
-  #   bot_token: "{{ vault_notify['seonsai'].bot_token }}"
-  #   api_tokens: "{{ vault_notify['seonsai'].api_tokens }}"
-  #   callback_url: "https://api.seonsai.ru/v1/integrations/telegram/webhook"
-  #   callback_token: "{{ vault_notify['seonsai'].callback_token }}"
+  # Seonsai: бэкенд на api.seonsai.ru (пути без /api).
+  - name: seonsai
+    bot_token: "{{ vault_notify['seonsai'].bot_token }}"
+    api_tokens: "{{ vault_notify['seonsai'].api_tokens }}"
+    callback_url: "https://api.seonsai.ru/v1/integrations/telegram/webhook"
+    callback_token: "{{ vault_notify['seonsai'].callback_token }}"
   # Прошлый проект: бот @citrusum_bot, бэкенд на app.citrusum.ru (пути с /api,
   # отдельного API-домена нет). Токены те же, что были у ntf.citrusum.ru.
   - name: citrusum

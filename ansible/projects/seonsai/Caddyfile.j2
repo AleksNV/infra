@@ -13,10 +13,81 @@
     }
 }
 
-# --- Сайт ---------------------------------------------------------------------
-# Сайта пока нет: seonsai.ru и www временно (302) ведут в кабинет.
-http://{{ project_cfg.site_domain }}, http://www.{{ project_cfg.site_domain }} {
-    redir https://{{ project_cfg.app_domain }}{uri} 302
+# --- Сайт (Next.js static export) -------------------------------------------
+# Статику кладёт в site_static одноразовый site-deploy (репозиторий site).
+# До первого деплоя сайта том пуст: на seonsai.ru будет 404.
+http://www.{{ project_cfg.site_domain }} {
+    redir https://{{ project_cfg.site_domain }}{uri} 301
+}
+
+http://{{ project_cfg.site_domain }} {
+    encode zstd gzip
+
+    log {
+        output stdout
+        format console
+    }
+
+    # Хешированные ассеты Next.js: имена меняются с каждой сборкой.
+    @nextStatic path /_next/static/*
+    header @nextStatic Cache-Control "public, max-age=31536000, immutable"
+
+    # Картинки и иконки со стабильными именами: 30 дней + фоновая ревалидация.
+    @assets path *.webp *.avif *.png *.jpg *.jpeg *.svg *.ico *.woff2 *.woff
+    header @assets Cache-Control "public, max-age=2592000, stale-while-revalidate=86400"
+
+    # Остальное (HTML, sitemap, robots): короткий кэш, чтобы деплой был виден сразу.
+    @pages not path /_next/* *.webp *.avif *.png *.jpg *.jpeg *.svg *.ico *.woff2 *.woff
+    header @pages Cache-Control "public, max-age=300, must-revalidate"
+
+    handle {
+        root * /srv/site
+        # Без /404.html в конце: иначе несуществующий URL отдаётся с кодом 200
+        # (мягкий 404), и Яндекс склеивает мусорные адреса с главной.
+        try_files {path} {path}/index.html {path}.html
+        file_server
+    }
+
+    # Несуществующие страницы: 404.html, но с настоящим кодом 404.
+    handle_errors 404 {
+        root * /srv/site
+        rewrite * /404.html
+        file_server {
+            status 404
+        }
+    }
+
+    header {
+        Strict-Transport-Security "max-age=15768000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}
+
+# --- Картинки статей (S3 Рег.облака через наш сервер) ------------------------
+# Ключи файлов — UUID и не меняются, поэтому кэш на год. Только чтение и
+# только префикс {{ project_cfg.cdn_prefix }}/.
+http://{{ project_cfg.cdn_domain }} {
+    @media {
+        method GET HEAD
+        path /{{ project_cfg.cdn_prefix }}/*
+    }
+    handle @media {
+        rewrite * /{{ project_cfg.cdn_bucket }}{uri}
+        reverse_proxy {{ project_cfg.cdn_upstream }} {
+            header_up Host {upstream_hostport}
+            header_down -Set-Cookie
+            header_down -X-Amz-Request-Id
+            header_down -X-Amz-Id-2
+        }
+        header Cache-Control "public, max-age=31536000, immutable"
+        header Access-Control-Allow-Origin "*"
+    }
+    handle {
+        respond 404
+    }
+
+    header X-Content-Type-Options "nosniff"
 }
 
 # --- Admin SPA + backend API ----------------------------------------------
